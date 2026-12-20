@@ -1,0 +1,16 @@
+{
+  "place": "none",
+  "title": "Office",
+  "palette": [
+    { "title": "Office: settings", "command": "office.settings", "words": "configure options mode usage alerts stay gear update version" },
+    { "title": "Office: show / hide (Simple list)", "command": "office.toggle", "words": "agents list animation simple" },
+    { "title": "Office: switch style (Basic / V1 / V2)", "command": "office.style", "words": "basic simple flat pixel art animation lamp light" },
+    { "title": "Office: full screen", "command": "office.full", "words": "office big fullscreen" },
+    { "title": "Office: show walkable floor (debug)", "command": "office.debugWalk", "words": "walls physics" },
+    { "title": "Office: fast 'going crazy' test", "command": "office.crazyTest", "words": "crazy test" },
+    { "title": "Office: stay while session is open (on / off)", "command": "office.stay", "words": "presence idle session" },
+    { "title": "Office: AI usage and alerts", "command": "office.alerts", "words": "claude codex limit warning threshold earthquake settings" },
+    { "title": "Office: test earthquake", "command": "office.quakeTest", "words": "quake panic usage test" },
+    { "title": "Office: test end of the world", "command": "office.doomTest", "words": "doom apocalypse meteor panic usage test" }
+  ]
+}
