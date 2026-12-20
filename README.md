@@ -29,7 +29,7 @@ Clone this repository, open Claude Code in its folder and say "install this". `C
 3. In Herdr, press `Ctrl+Shift+L` until the Office layout shows.
 4. Pick Basic, V1 or V2 in the office bar.
 
-Gear > Office > Updates > Check compares your version with the `master` branch on GitHub. It only looks when
+Gear > Office > Updates > Check compares your version with the `main` branch on GitHub. It only looks when
 you press it, and installs nothing.
 
 To update, get the new version of this folder and run the script again. It keeps your previous version in

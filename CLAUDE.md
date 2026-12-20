@@ -35,8 +35,8 @@ If Herdr is missing, point the user to https://herdr.dev and let them install it
 
 ## Updating
 
-The installed version is in `mods/office/version.json` in Herdr's folder; the newest is on the `master` branch. In a
-clone, run `git pull` on `master` first, then install as above. Don't discard changes the user made in the clone.
+The installed version is in `mods/office/version.json` in Herdr's folder; the newest is on the `main` branch. In a
+clone, run `git pull` on `main` first, then install as above. Don't discard changes the user made in the clone.
 
 ## Leave to the user
 

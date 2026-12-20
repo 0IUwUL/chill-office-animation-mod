@@ -192,8 +192,8 @@ export function officeSettings(t, st, on) {
   const modes = h_flex().flex_none().gap(4).children(MODES.map(([mode, label, w]) =>
     button(t, `set-mode-${mode}`, label, (cx) => on.mode(mode, cx), { w: w + 10, main: mode === st.mode })));
   const u = st.update, have = u ? `Version ${u.version}` : "";
-  const news = st.checking ? "Looking at master on GitHub…"
-    : u?.state === "new" ? `${u.latest} is on master, you have ${u.version}`
+  const news = st.checking ? "Looking at main on GitHub…"
+    : u?.state === "new" ? `${u.latest} is on main, you have ${u.version}`
     : u?.state === "same" ? `${have} is up to date`
     : u?.state === "none" ? `${have} · no GitHub repository set yet`
     : u?.state === "error" ? u.error : have;
