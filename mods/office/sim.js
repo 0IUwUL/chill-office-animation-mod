@@ -9,8 +9,22 @@
 // bubble, stamp, fast. Any copy draws the timeline at Date.now(), so all views agree and no
 // copy has to "run" anything: decisions (random breaks, going crazy) are made by advance()
 // when a segment marked next:"decide" ends, by whichever copy looks first.
+//
+// Extra people (a pack's, see pack.js): a worker with `of`, the address of the agent it belongs to. Its own key is
+// made up ("t3k~uma"), it has no desk: home is beside that agent's one. pack.people plans for it with the functions
+// exported here, and answers:
+//   sync(now, fresh)       after the agents' own workers, on every look: who comes, goes, stops. true = something changed
+//   tail(plan, w)          it got home: what it does there, ending in a segment marked next: "decide"
+//   decide(w, t, next)     such a segment ended (next: its mark): plan on from t
+//   look(w), name(w), tip(w)      for drawing, name plates and tooltips
+//   where(agent, now)      a word for the agent's name plate while its person is away, or null
+//   says(address, now)     what an agent says to its person: { text, until }, or null
+// For a scene together it may plan the agent's own worker too (mode "instruct", which a blocked agent leaves at once).
+//   kinds, cannot(w, kind, now), act(w, kind, now)      its own buttons in the agent window, like cannot() and action()
+//   there(place, now), info(w, now)      for the views in pack.grounds and for the agent window
 
 import { closeOverlay } from "herdr";
+import { pack } from "./pack.js";
 import { geometry, tripUnits, pos, crossings } from "./geometry.js";
 
 const SPEED = 85; // sprite units per second
@@ -30,7 +44,7 @@ const OPEN = [[50, "hidden"], [350, "panel"], [850, "table"]];
 const LEAD_GRACE = 8000; // a lead keeps the office this long after the last helper leaves
 
 export const active = (s) => s === "working" || s === "blocked";
-const rand = (a, b) => a + Math.random() * (b - a);
+export const rand = (a, b) => a + Math.random() * (b - a);
 const BREAKS = [["water", 0.25], ["coffee", 0.2], ["lunch", 0.2], ["read", 0.2], ["outside", 0.15]];
 // Breaks at the play corner, and the spots each needs. Only what the shown office has room for.
 const PLAY = { arcade: ["arcade"], feed: ["feed"], pet: ["pet"], waterplant: ["waterplant"], pingpong: ["pongA", "pongB"] };
@@ -87,7 +101,7 @@ export function bump() {
 
 export const deskIndex = (addr) => Sim.order.indexOf(addr);
 export const leadCount = () => Sim.order.filter((a) => Sim.leads.has(a)).length;
-const ref = () => Sim.scene?.() ?? geometry(320, 560, Math.max(Sim.order.length, 1), deskIndex, leadCount());
+export const ref = () => Sim.scene?.() ?? geometry(320, 560, Math.max(Sim.order.length, 1), deskIndex, leadCount());
 // Walking speed at which crossing the whole office takes about 7 seconds.
 const tripLimit = (R) => (R.W + R.sceneH) / R.s / 7;
 function asPoint(place) {
@@ -134,7 +148,7 @@ function walkMs(R, units, fast) {
   return Math.max(120, (units / (fast ? Math.max(SPEED * 2, speed * 1.4) : speed)) * 1000);
 }
 
-class Plan {
+export class Plan {
   constructor(w, t, start) {
     this.w = w;
     this.start = t;
@@ -175,6 +189,7 @@ class Plan {
       .filter((s) => s.t0 < t0)
       .map((s) => (s.t1 > t0 ? { ...s, t1: t0 } : s))
       .filter((s) => s.t1 > t0 - 2000)
+      .map((s, i, all) => (i === all.length - 1 && s.t1 < t0 ? { ...s, t1: t0 } : s)) // looked late: no gap
       .concat(this.segs);
     return this;
   }
@@ -189,25 +204,27 @@ function decideAt(w, t0) {
   return Math.min(t, Math.max(crazy, t0 + 1500));
 }
 
-const home = (w) => ({ k: "seat", a: w.addr });
-const statusOf = (w) => Sim.agents.get(w.addr)?.status;
+export const home = (w) => (w.of ? { k: "beside", a: w.of } : { k: "seat", a: w.addr });
+const agentOf = (w) => Sim.agents.get(w.of ?? w.addr); // of an extra person: the one it belongs to
+export const statusOf = (w) => agentOf(w)?.status;
 const seatedPose = (w) => (active(statusOf(w)) ? "sit" : "idle");
 const isSitting = (s) => s && s.kind === "stay" && (s.pose === "sit" || s.pose === "idle" || s.pose === "eat" || s.pose === "hide" || s.pose === "read");
 
 // At home: decide again later while working, else stay until something changes.
 function sitTail(p, w) {
   p.set({ mode: "working", activity: null, panic: false, carry: null });
-  if (statusOf(w) === "working") p.stay(decideAt(w, p.t) - p.t, "sit", { next: "decide" });
+  if (w.of) pack.people.tail(p, w);
+  else if (statusOf(w) === "working") p.stay(decideAt(w, p.t) - p.t, "sit", { next: "decide" });
   else p.stay(Infinity, seatedPose(w));
 }
 
-function toSeat(p, w, fast = false) {
+export function toSeat(p, w, fast = false) {
   p.set({ out: false });
   p.go(home(w), { fast });
   sitTail(p, w);
 }
 
-function standUp(p, w) {
+export function standUp(p, w) {
   if (isSitting(current(w, p.t))) p.stay(300, "stand");
 }
 
@@ -220,7 +237,7 @@ export function planSeated(w, now) {
 
 const ENTER_MS = 1250;
 let doorFree = 0; // when the next one can come in
-function planArrive(w, now) {
+export function planArrive(w, now) {
   const p = new Plan(w, now, { k: "door" });
   p.set({ out: true, mode: "arriving", activity: null, clockedIn: false });
   // One at a time through the door and past the clock, when several come in together.
@@ -249,7 +266,7 @@ function planComeBack(w, now) {
   p.commit();
 }
 
-function planLeave(w, now) {
+export function planLeave(w, now) {
   const p = new Plan(w, now);
   p.set({ mode: "leaving", activity: null });
   if (p.st.out) { p.gone().commit(); return; } // done while outside: went straight home
@@ -257,7 +274,7 @@ function planLeave(w, now) {
   const s = current(w, now);
   if (isSitting(s)) p.stay(STAND_MS, "stand", { bubble: "done" });
   // The session is over (not just idle): pack the desk into a box and take it along.
-  if (!Sim.agents.has(w.addr) && p.st.clockedIn) {
+  if (!w.of && !Sim.agents.has(w.addr) && p.st.clockedIn) {
     p.go(home(w)); // from wherever they were
     p.stay(2000, "pack", { text: "packing up" });
     p.set({ carry: "box" });
@@ -275,7 +292,7 @@ function planLeave(w, now) {
   p.commit();
 }
 
-function planReturn(w, now, fast = false) {
+export function planReturn(w, now, fast = false) {
   w.job = null;
   const p = new Plan(w, now);
   p.set({ mode: "returning", activity: null });
@@ -285,7 +302,7 @@ function planReturn(w, now, fast = false) {
 }
 
 // A lunch seat (or place on the couch) no current or future segment uses.
-function freeSeat(now, kind, n) {
+export function freeSeat(now, kind, n) {
   const used = new Set();
   for (const w of Sim.workers.values()) {
     for (const s of w.segs) {
@@ -299,7 +316,7 @@ function freeSeat(now, kind, n) {
 }
 
 // Whether someone else is at, or on the way to, one of these spots.
-function taken(w, now, ...ks) {
+export function taken(w, now, ...ks) {
   for (const o of Sim.workers.values()) {
     if (o !== w && o.segs.some((s) => s.t1 > now && (ks.includes(s.place?.k) || ks.includes(s.to?.k)))) return true;
   }
@@ -333,7 +350,7 @@ function planLunch(p, w, now, i) {
 }
 
 // Whether someone else is at, or on the way to, a play corner spot.
-function spotTaken(w, now, name) {
+export function spotTaken(w, now, name) {
   if (Sim.paused && PLAY.pingpong.includes(name) && !Sim.paused.players.includes(w.addr)) return true; // they'll be back
   for (const o of Sim.workers.values()) {
     if (o !== w && o.segs.some((s) => s.t1 > now && ((s.place?.k === "spot" && s.place.s === name) || (s.to?.k === "spot" && s.to.s === name)))) return true;
@@ -344,18 +361,19 @@ function spotTaken(w, now, name) {
 // Why a colleague can't come and play when a person asks, in a few words; null when they can.
 function cannotPlay(o, now) {
   const s = current(o, now);
-  if (!s || !Sim.agents.has(o.addr) || s.mode === "leaving") return "leaving";
+  if (!s || !agentOf(o) || s.mode === "leaving") return "leaving";
   if (o.held || s.mode === "held") return "in the air";
   if (statusOf(o) === "blocked") return "needs you first";
   if (s.out) return "outside";
   if (inGame(o.addr, now)) return "playing already";
   if (Sim.todo.has(o.addr)) return "getting instructions";
-  if (s.kind === "stay" && s.mode === "working" && s.place?.k === "seat") return null;
+  if (s.kind === "stay" && s.mode === "working" && s.place?.k === home(o).k) return null;
   return ["lounge", "returning", "break"].includes(s.mode) ? null : "busy";
 }
 
 // Everyone else in the office, as opponents for ping-pong: [{ addr, no: why not, or null }].
-export const opponents = (addr, now = Date.now()) => Sim.order.filter((a) => a !== addr && Sim.workers.has(a) && Sim.agents.has(a)).map((a) => ({ addr: a, no: cannotPlay(Sim.workers.get(a), now) }));
+export const opponents = (addr, now = Date.now()) => [...Sim.order, ...[...Sim.workers.values()].filter((w) => w.of).map((w) => w.addr)]
+  .filter((a) => a !== addr && Sim.workers.has(a) && agentOf(Sim.workers.get(a))).map((a) => ({ addr: a, no: cannotPlay(Sim.workers.get(a), now) }));
 
 // Ping-pong with a colleague, or bouncing the ball alone. On their own they only ask someone who is
 // working at their desk. When a person sends them (asked), `rival` is who with: an address, "solo",
@@ -414,7 +432,7 @@ function planLounge(w, now) {
   return true;
 }
 
-function planBreak(w, now, kind, asked = false, rival = null) {
+export function planBreak(w, now, kind, asked = false, rival = null) {
   if (PLAY[kind] && !PLAY[kind].every((x) => Sim.spots.has(x) && !spotTaken(w, now, x))) kind = "water";
   if (kind === "pingpong") { planPong(w, now, asked, rival); return; }
   const p = new Plan(w, now);
@@ -665,7 +683,7 @@ export function retime(now) {
     w.segs = w.segs.map((s) => {
       if (s.t0 <= now) return s;
       let more = 0;
-      if (s.kind === "move" && s.ms == null && s.activity !== "ping-pong" && ["break", "returning", "leaving", "lounge", "arriving", "panic", "crazy"].includes(s.mode)) {
+      if (s.kind === "move" && s.ms == null && s.activity !== "ping-pong" && ["break", "returning", "leaving", "lounge", "arriving", "panic", "crazy", "training"].includes(s.mode)) {
         const was = s.t1 - s.t0, ms = walkMs(R, tripUnits(R, s.from, s.to), s.fast);
         if (ms > was * 1.2 || ms < was * 0.6) more = ms - was;
       }
@@ -730,7 +748,7 @@ function resumeGame(now) {
   if (!g) return;
   const players = g.players.map((a) => Sim.workers.get(a));
   const can = players.every((w) => {
-    const s = w && !w.held && Sim.agents.has(w.addr) && statusOf(w) !== "blocked" && current(w, now);
+    const s = w && !w.held && agentOf(w) && statusOf(w) !== "blocked" && current(w, now);
     return s && !s.out && ["panic", "returning", "working", "lounge"].includes(s.mode) && PLAY.pingpong.every((x) => Sim.spots.has(x) && !spotTaken(w, now, x));
   });
   if (!can) return; // they are on their way to their desks already
@@ -769,8 +787,9 @@ function quakes(now) {
 
 // ---- keeping up with the agents ----
 
-function newWorker(addr) {
-  const w = { addr, segs: [], held: false, lastStatus: null, crazyAt: Infinity, cooldownUntil: 0 };
+// of: see "Extra people" on top.
+export function newWorker(addr, of = null) {
+  const w = { addr, of, segs: [], held: false, lastStatus: null, crazyAt: Infinity, cooldownUntil: 0 };
   Sim.workers.set(addr, w);
   return w;
 }
@@ -881,11 +900,12 @@ export function sync(list, now = Date.now(), opts = {}) {
   }
 
   for (const [addr, w] of Sim.workers) {
-    if (!Sim.agents.has(addr) && !w.held && current(w, now)?.mode !== "leaving") { planLeave(w, now); ch = true; }
+    if (!w.of && !Sim.agents.has(addr) && !w.held && current(w, now)?.mode !== "leaving") { planLeave(w, now); ch = true; }
   }
   for (const [addr, id] of Sim.cards) {
     if (!Sim.agents.has(addr)) { closeOverlay(id); Sim.cards.delete(addr); }
   }
+  if (pack.people?.sync(now, fresh)) ch = true;
   Sim.seeded = true;
   Sim.lastSync = now;
   if (advance(now)) ch = true;
@@ -904,13 +924,18 @@ export function advance(now = Date.now()) {
       if (last.kind === "gone") {
         if (now >= last.t0) {
           Sim.workers.delete(addr);
-          if (!Sim.agents.has(addr)) Sim.closing.set(addr, now);
+          if (!w.of && !Sim.agents.has(addr)) Sim.closing.set(addr, now);
           ch = true;
         }
         break;
       }
       if (!last.next || last.t1 > now || w.held || shaking) break;
       let t = last.t1;
+      if (w.of) {
+        pack.people.decide(w, now - t > 60000 ? now : t, last.next);
+        ch = true;
+        continue;
+      }
       if (last.next !== "decide") {
         if (now - t > 2000) t = now;
         if (last.next === "look" && w.job) lookFor(w, t); else nextTalk(w, t);
@@ -928,7 +953,7 @@ export function advance(now = Date.now()) {
   }
   for (const w of Sim.workers.values()) {
     const s = !w.held && current(w, now);
-    if (s && s.pose === "instruct" && !Sim.agents.has(s.target)) { planReturn(w, now); ch = true; } // they left
+    if (s && s.pose === "instruct" && s.target && !Sim.agents.has(s.target)) { planReturn(w, now); ch = true; } // they left
   }
   if (!shaking && instructions(now)) ch = true;
   return ch;
@@ -945,16 +970,15 @@ export function inGame(addr, now = Date.now()) {
 
 export function canAct(addr, now = Date.now()) {
   const w = Sim.workers.get(addr);
-  const a = Sim.agents.get(addr);
-  if (!w || !a || w.held || inGame(addr, now)) return false;
+  if (!w || !agentOf(w) || w.held || inGame(addr, now)) return false;
   const m = current(w, now)?.mode;
-  return m === "working" || m === "lounge" || m === "break" || m === "returning" || m === "crazy" || m === "instruct";
+  return m === "working" || m === "lounge" || m === "break" || m === "returning" || m === "crazy" || m === "instruct" || m === "training";
 }
 
 // Whether clicking the worker should open its agent.
 export function canOpen(addr) {
   const w = Sim.workers.get(addr);
-  return Boolean(w && !w.held && Sim.agents.has(addr));
+  return Boolean(w && !w.held && agentOf(w));
 }
 
 // Why a worker can't do this now, in a few words; null when they can.
@@ -962,6 +986,7 @@ export function cannot(addr, kind, now = Date.now()) {
   if (inGame(addr, now)) return "Wait until the ping-pong game is over";
   if (!canAct(addr, now)) return "Only while they are in the office and free";
   const w = Sim.workers.get(addr);
+  if (w.of && pack.people.kinds.some(([k]) => k === kind)) return pack.people.cannot(w, kind, now);
   if (PLAY[kind]) {
     if (!PLAY[kind].every((x) => Sim.spots.has(x))) return "No room for this in the office right now";
     if (PLAY[kind].some((x) => spotTaken(w, now, x))) return "Someone is there already";
@@ -978,7 +1003,8 @@ export function action(addr, kind, now = Date.now(), rival = null) {
   if (cannot(addr, kind, now)) return false;
   if (rival && rival !== "solo" && opponents(addr, now).find((o) => o.addr === rival)?.no !== null) return false;
   const w = Sim.workers.get(addr);
-  if (kind === "desk") { planReturn(w, now); w.deskUntil = now + 60000; }
+  if (w.of && pack.people.kinds.some(([k]) => k === kind)) pack.people.act(w, kind, now);
+  else if (kind === "desk") { planReturn(w, now); w.deskUntil = now + 60000; }
   else planBreak(w, now, kind, true, rival);
   bump();
   return true;
@@ -1006,7 +1032,7 @@ export function drop(addr, at, floor, now = Date.now()) {
   p.stay(50, "lifted");
   p.go(floor, { ms: 240, pose: "stand" });
   p.stay(260, "stand");
-  const stays = Sim.agents.has(addr) && wantAgent(Sim.agents.get(addr));
+  const stays = agentOf(w) && (w.of || wantAgent(agentOf(w)));
   if (stays) toSeat(p, w);
   p.commit();
   if (!stays) planLeave(w, p.t);
@@ -1033,7 +1059,9 @@ export function toggleCrazyTest() {
 // what the program calls its work, like the stock agents list.
 
 const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]️?(?=\s)|(?!(?:\p{Emoji}️|[#*]⃣))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
-export function agentName(a) {
+// With a cast of a pack (pack.js) everyone goes by their character's name; `realName` is the agent's own.
+export const agentName = (a) => (a && pack.castName(a.address)) || realName(a);
+export function realName(a) {
   if (!a) return "";
   if (a.label || a.pane_name) return a.label || a.pane_name;
   const live = clean(a.title);

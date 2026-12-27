@@ -1,10 +1,11 @@
 // Office: an animated office where every agent is a worker with a desk.
 //
-// One mod, five roles (by props), all sharing the simulation in sim.js:
+// One mod, six roles (by props), all sharing the simulation in sim.js:
 //   {bar:true}   the Simple | Basic | Animation switch and the full-screen button (sidebar top)
 //   (none)       the sidebar office
 //   {full:true}  the full-screen office (a large window overlay)
-//   {card:addr}  an agent's window: what you can have its worker do
+//   {card:addr}  an agent's window: what you can have its worker do (person: true = opened on its extra person)
+//   {opacity:true} the opacity slider (the bar's button)
 //   {settings:"office"|"usage"} the settings dialog, opened on that tab (the gear, or the board on the wall)
 //
 // Three styles draw it: Basic (the simple flat office: geometry-basic.js, art-basic.js), V1
@@ -16,13 +17,13 @@
 // loops for limbs, frames for bubbles.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
+import { v_flex, h_flex, InputState, SliderState } from "gpui-base";
 import {
   agents, terminals, spaces, focused, run, theme, settings, setAgentOrder, checking, props, layout, panes,
   openOverlay, closeOverlay, machines, shared, setShared, nextCommand, window as appWindow,
 } from "herdr";
 import { DOOR_MS, endRuns, walkOn, retime,
-  Sim, changed, bump, sync, current, deskStage, canAct, inGame, canOpen, cannot, opponents, action, lift, drop, active, agentName,
+  Sim, changed, bump, sync, current, deskStage, canAct, inGame, canOpen, cannot, opponents, action, lift, drop, active, agentName, realName,
   clockText, deskIndex, FADE_MS, ALERTS, leadCount, toggleDebugWalk, toggleCrazyTest, testDisaster,
 } from "./sim.js";
 import { geometry, pos, pathPoints, sampleWay, sampleRoute, crossings, nearestWalkable, corridors, clamp } from "./geometry.js";
@@ -35,6 +36,11 @@ import { playProps } from "./play.js";
 import * as ui from "./ui.js";
 import * as usage from "./usage/usage.js";
 import * as updates from "./updates.js";
+import * as opacity from "./opacity.js";
+import * as modpacks from "./modpacks.js";
+import { pack, loadPacks, foundPacks, packsChanged, packOn, works } from "./pack.js";
+
+await loadPacks(modpacks.known(), modpacks.off()); // names, people and views of a pack, when there is one
 
 const DESK_GLIDE = 450;
 const CUT_MS = 460; // the fade to a new scale or style
@@ -49,6 +55,22 @@ const STYLES = new Map([
 ]);
 const styleNow = () => (STYLES.has(shared("office.style")) ? shared("office.style") : "animation");
 const artNow = () => STYLES.get(styleNow()).art;
+const castNow = () => (pack.casts.some(([id]) => id === shared("office.cast")) ? shared("office.cast") : "default");
+const nextCast = () => pack.casts[(pack.casts.findIndex(([id]) => id === castNow()) + 1) % pack.casts.length][0];
+const lookFor = (art, t, addr) => pack.castLook(addr) ?? art.lookOf(t, addr);
+const lookOfWorker = (art, t, w) => (w.of && pack.people.look(w)) || lookFor(art, t, w.of ?? w.addr);
+// Their name, and with a cast on also which agent it is.
+const fullName = (a) => (a && pack.castName(a.address) ? `${pack.castTitle(a.address)} (${realName(a)})` : agentName(a));
+// An agent's extra person (see sim.js), and what anyone in the office is called.
+const personOf = (addr) => [...Sim.workers.values()].find((w) => w.of === addr) ?? null;
+const nameOf = (key) => { const w = Sim.workers.get(key), a = Sim.agents.get(key); return w?.of ? pack.people.name(w) : a ? `${Sim.leads.has(key) ? "★ " : ""}${agentName(a)}` : key; };
+
+// What the office views show: "office", or one of the pack's places.
+let view = "office";
+const RAIL = 150; // a sidebar office narrower than this is only a row of dots
+const places = () => (pack.grounds?.on() ? pack.grounds.places : []);
+const viewNow = () => (places().some(([id]) => id === view) ? view : "office");
+function lookAt(id) { view = id; bump(); }
 const nextStyle = () => { const ids = [...STYLES.keys()]; return ids[(ids.indexOf(styleNow()) + 1) % ids.length]; };
 
 // What the Lamp layout needs of each desk: its project (the space), and whether it is a small one
@@ -170,14 +192,32 @@ function everyone() {
   for (const a of out) for (let up = a, n = 0; up && a.project == null && n < 8; n++) { up = by.get(up.parent); a.project = up?.project; }
   return out;
 }
+// Before a modpack is switched off: the same as going back to the plain people.
+function emptyPacks() {
+  const roles = pack.toSave();
+  if (roles) setShared("office.roles", roles);
+  pack.syncCast("default", [], null);
+  pack.people?.sync(Date.now(), false);
+}
 export function syncNow(now = Date.now()) {
+  if (packsChanged(modpacks.off())) loadPacks(null, modpacks.off(), emptyPacks).then(() => { syncNow(); bump(); });
   Sim.lounge = styleNow() === "lamp";
-  return sync(everyone(), now, { presence: shared("office.presence") === "session" ? "session" : "working", usage: usage.percentages(now), alerts: alertPrefs() });
+  const all = everyone();
+  pack.syncCast(castNow(), all, shared("office.roles"));
+  return sync(all, now, { presence: shared("office.presence") === "session" ? "session" : "working", usage: usage.percentages(now), alerts: alertPrefs() });
 }
 
 function openSettings(tab = "office") {
   const links = usage.state().links.filter((l) => l.state !== "none").length;
-  openOverlay({ mod: "office", kind: "dialog", width: 420, height: Math.max(484, 424 + 26 * links), props: { settings: tab } });
+  openOverlay({ mod: "office", kind: "dialog", width: 420, height: Math.max(548, 424 + 26 * links), props: { settings: tab } });
+}
+
+// Just under the button: `at` is where it was clicked.
+const POPUP = { w: 200, h: 68 };
+function openOpacity(at) {
+  const zoom = Number(settings()?.zoom) || 1;
+  openOverlay({ mod: "office", kind: "popup", width: POPUP.w, height: POPUP.h, props: { opacity: true },
+    ...(at ? { at: { x: Math.max(8, at.x - (POPUP.w * zoom) / 2), y: at.y + 16 * zoom } } : {}) });
 }
 
 // Whether an agent's terminal is already showing in the main area.
@@ -204,7 +244,7 @@ function showWork(addr) {
     run("pane.focus", { pane: seen.pane });
   } else if (space && !own && machine === at) run("terminal.keep", { terminal: addr }); // a helper: gets its own tab here
   else if (space && (machine === at || at == null)) {
-    const name = agentName(Sim.agents.get(addr));
+    const name = realName(Sim.agents.get(addr));
     run("tab.new", { name, space: space.id, argv: ["hc", "attach", at == null ? addr : addr.slice(machine.length + 1), "--history", HISTORY] });
   } else if (own) run("agent.focus", { terminal: addr }); // this space's machine can't reach it: go there
   else run("terminal.peek", { terminal: addr });
@@ -228,7 +268,7 @@ function tidyViews(now) {
 // There is one agent window: opening another agent replaces it. It has no `key`, because Herdr
 // opens a named window where the last one was. spot = { x: their middle, y: just above them, and when
 // known: below: just under them, side: how far to stay beside them, minX, maxX, maxY: the view's edges }.
-const CARD = { w: 350, h: 240 };
+const CARD = { w: 350, h: 240, more: 66 }; // more: with an extra person
 function cardPlace(spot, w, h) {
   const { minX = 8, maxX = Infinity, maxY = Infinity } = spot;
   const across = (x) => Math.max(minX, Math.min(x, maxX - w - 8));
@@ -243,12 +283,12 @@ function closeCards() {
   for (const id of Sim.cards.values()) closeOverlay(id);
   Sim.cards.clear();
 }
-function openCard(addr, spot, tab) {
+function openCard(addr, spot, tab, person = false) {
   closeCards();
-  const zoom = Number(settings()?.zoom) || 1;
+  const zoom = Number(settings()?.zoom) || 1, h = CARD.h + (pack.people?.about(addr) ? CARD.more : 0);
   const id = openOverlay({
-    mod: "office", kind: "window", width: CARD.w, height: CARD.h, props: { card: addr, tab },
-    ...(spot ? { at: cardPlace(spot, CARD.w * zoom, CARD.h * zoom) } : {}),
+    mod: "office", kind: "window", width: CARD.w, height: h, props: { card: addr, tab, person },
+    ...(spot ? { at: cardPlace(spot, CARD.w * zoom, h * zoom) } : {}),
   });
   Sim.cards.set(addr, id);
 }
@@ -257,6 +297,7 @@ function openCard(addr, spot, tab) {
 function activityOf(addr, now) {
   const a = Sim.agents.get(addr), w = Sim.workers.get(addr), s = w && current(w, now);
   return !w ? (a ? "not at work" : "gone")
+    : w.of && (s?.mode === "training" || s?.mode === "working") ? pack.people.info(w, now).doing
     : s?.mode === "held" ? "in the air"
     : s?.mode === "crazy" ? "freaking out"
     : s?.mode === "meeting" ? "in a team meeting"
@@ -266,7 +307,7 @@ function activityOf(addr, now) {
     : s?.mode === "lounge" ? "in the break room"
     : s?.mode === "arriving" ? "clocking in"
     : s?.mode === "leaving" ? "clocking out"
-    : s?.mode === "returning" ? "heading to desk"
+    : s?.mode === "returning" ? (w.of ? "on her way back" : "heading to desk")
     : "at desk";
 }
 
@@ -275,9 +316,10 @@ const POINT_MS = 1150, POINTS = ["0 : 0", "1 : 0", "1 : 1", "2 : 1", "3 : 1", "3
 export default class Office extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.role = p.bar ? "bar" : p.settings ? "settings" : p.card ? "card" : p.full ? "full" : "office";
+    this.role = p.bar ? "bar" : p.settings ? "settings" : p.opacity ? "opacity" : p.card ? "card" : p.full ? "full" : "office";
     this.size = checking() ? { width: 320, height: 460 } : null;
     this.tab = p.settings;
+    this.person = Boolean(p.person); // an agent's window: showing its extra person
     this.mounted = new Set(); // workers already drawn once in this view
     this.seen = -1;
     this.nextWake = Infinity;
@@ -286,11 +328,28 @@ export default class Office extends View {
     this.drag = null;
     this.minute = clockText();
     if (checking()) return;
-    if (this.role === "bar") this.wasFull = fullOpen();
+    if (this.role === "bar") {
+      this.wasFull = fullOpen();
+      cx.spawn(async () => foundPacks(await modpacks.installed())); // one that no list knows
+    }
     // Still open after the mod was updated: known again, so the next one replaces it.
     if (this.role === "card" && p.overlay && !Sim.cards.has(p.card)) Sim.cards.set(p.card, p.overlay);
+    if (this.role === "settings" || this.role === "opacity") this.makeSlider();
     if (this.role === "settings") {
       cx.spawn(async (cx) => { this.update ??= await updates.installed(); cx.notify(); });
+      // The modpacks' files; again while their tab is open or one is being worked on.
+      cx.spawn(async (cx) => {
+        for (;;) {
+          if (!this.packs || this.tab === "modpacks" || modpacks.job()) {
+            const was = JSON.stringify([this.packs, this.packJob]);
+            this.packs = await modpacks.look();
+            foundPacks(this.packs.filter((p) => p.version != null).map((p) => p.id));
+            this.packJob = modpacks.job();
+            if (JSON.stringify([this.packs, this.packJob]) !== was) cx.notify();
+          }
+          await cx.sleep(1000);
+        }
+      });
       // How often to check the usage: only digits stay, and nothing counts before Save.
       this.unit = usage.every().unit;
       const field = (this.every = InputState.new({ value: String(usage.every().n) }));
@@ -328,7 +387,13 @@ export default class Office extends View {
           this.seen = Sim.ver;
           cx.notify();
         }
-        if (this.role === "bar") { this.keepModesApart(); tidyViews(now); }
+        if (this.role === "bar") {
+          this.keepModesApart();
+          opacity.follow();
+          tidyViews(now);
+          const roles = pack.toSave();
+          if (roles) setShared("office.roles", roles);
+        }
       }
     });
 
@@ -350,6 +415,7 @@ export default class Office extends View {
           const c = String(await nextCommand()).replace(/^office\./, "");
           if (c === "toggle") { if (!fullOpen()) applyMode(sidebarMode() === "simple" ? styleNow() : "simple"); }
           else if (c === "style") setShared("office.style", nextStyle());
+          else if (c === "cast") setShared("office.cast", nextCast());
           else if (c === "full") toggleFull();
           else if (c === "stay") setShared("office.presence", shared("office.presence") === "session" ? "working" : "session");
           else if (c === "debugWalk") toggleDebugWalk();
@@ -362,6 +428,23 @@ export default class Office extends View {
         }
       });
     }
+  }
+
+  // Dragging shows the number; letting go changes the window.
+  makeSlider() {
+    this.slider = SliderState.new({ min: 0, max: 100, step: 5, value: opacity.percent() });
+    this.slider.on("change", (_v, cx) => cx.notify());
+    this.slider.on("release", (v, cx) => {
+      this.opacityError = null;
+      cx.spawn(async (cx) => {
+        await opacity.setPercent(v).catch((e) => { this.opacityError = String(e?.message ?? e); });
+        cx.notify();
+      });
+    });
+  }
+
+  opacityInfo() {
+    return { slider: this.slider, percent: this.slider?.value() ?? 100, no: this.opacityError ?? (opacity.possible() ? null : "Only in your own layouts, like Office") };
   }
 
   async close(_cx) {
@@ -417,14 +500,18 @@ export default class Office extends View {
     if (!checking()) syncNow(now);
     this.seen = Sim.ver;
     this.nextWake = Infinity;
-    const t = theme();
-    if (this.role === "bar") return this.renderBar(t, now);
+    const raw = theme(), t = opacity.solid(raw);
+    if (this.role === "bar") return this.renderBar({ ...t, chrome: raw.chrome }, now);
+    if (this.role === "opacity") return ui.opacityPopup(t, this.opacityInfo());
     if (this.role === "card") return this.renderCard(t, now);
-    if (this.role === "settings") return this.tab === "usage" ? this.renderUsage(t, now) : this.renderSettings(t);
+    if (this.role === "settings") return this.tab === "usage" ? this.renderUsage(t, now) : this.tab === "modpacks" ? this.renderModpacks(t) : this.renderSettings(t);
     const office = this.renderOffice(cx, t, now);
-    if (this.role !== "full") return office;
+    // Office, Track or Beach: in the bar on top, or in a strip of its own above the sidebar office. Never on the scene.
+    const full = this.role === "full", where = places().length ? ui.placeSwitch(t, { places: places(), at: viewNow(), count: this.countAt(now) }, { place: lookAt }) : null;
+    if (!full && (!where || !this.size || this.size.width < RAIL)) return office;
+    if (!full) return v_flex().size_full().child(ui.placeBar({ ...t, chrome: raw.chrome }, where)).child(div().w_full().flex_1().min_h(0).child(office));
     return v_flex().size_full()
-      .child(ui.fullBar(t, { mode: styleNow() }, { mode: (m, cx) => { pickMode(m); cx.notify(); }, close: () => closeFull() }))
+      .child(ui.fullBar({ ...t, chrome: raw.chrome }, { mode: styleNow(), where }, { mode: (m, cx) => { pickMode(m); cx.notify(); }, close: () => closeFull() }))
       .child(div().w_full().flex_1().min_h(0).child(office));
   }
 
@@ -440,10 +527,11 @@ export default class Office extends View {
 
   renderSettings(t) {
     const full = fullOpen();
-    return ui.officeSettings(t, { mode: full ? styleNow() : sidebarMode(), full, presence: Sim.presence, fast: Sim.crazyScale !== 1, floor: Sim.debugWalk, update: this.update, checking: this.checkingUpdate }, {
+    return ui.officeSettings(t, { mode: full ? styleNow() : sidebarMode(), full, presence: Sim.presence, cast: castNow(), casts: pack.casts, fast: Sim.crazyScale !== 1, floor: Sim.debugWalk, opacity: this.opacityInfo(), update: this.update, checking: this.checkingUpdate }, {
       ...this.settingsActions(),
       mode: (m, cx) => { pickMode(m); cx.notify(); },
       presence: (p, cx) => { setShared("office.presence", p); syncNow(); cx.notify(); },
+      cast: (id, cx) => { setShared("office.cast", id); syncNow(); bump(); cx.notify(); },
       full: () => { closeOverlay(props()?.overlay); toggleFull(); },
       fast: (cx) => { toggleCrazyTest(); cx.notify(); },
       floor: (cx) => { toggleDebugWalk(); cx.notify(); },
@@ -455,7 +543,40 @@ export default class Office extends View {
           const late = cx.sleep(15000).then(() => ({ ...here, state: "error", error: "GitHub took too long to answer" }));
           this.update = await Promise.race([updates.check(here), late]);
           this.checkingUpdate = false;
+          bump();
           cx.notify();
+        });
+      },
+    });
+  }
+
+  renderModpacks(t) {
+    const job = modpacks.job(), list = this.packs ?? [], at = modpacks.reloadedAt();
+    const again = async (cx) => { this.packs = await modpacks.look(); bump(); cx.notify(); }; // bump: a notify alone may wait for the next redraw
+    return ui.modpackSettings(t, {
+      ask: this.packAsk ?? null,
+      reload: { busy: Boolean(this.packLooking), error: this.packError ?? null, at: at && (new Date(at).toDateString() === new Date().toDateString() ? clockText(at) : new Date(at).toLocaleDateString()) },
+      list: list.map((p) => ({ ...p, on: p.version != null && packOn() === p.id, works: works(p.id), used: castNow() !== "default",
+        doing: job?.id === p.id ? job.doing : null, busy: Boolean(job), problem: modpacks.problem(p.id) })),
+    }, {
+      ...this.settingsActions(),
+      ask: (p, cx) => { this.packAsk = p; cx.notify(); },
+      on: (p, on, cx) => { modpacks.setOn(p.id, on, list.filter((q) => q.version != null).map((q) => q.id)); syncNow(); bump(); cx.notify(); },
+      start: (p, doing, cx) => {
+        this.packAsk = null;
+        cx.notify();
+        cx.spawn(async (cx) => { await modpacks.start(p, doing); await again(cx); });
+      },
+      reload: (cx) => {
+        this.packLooking = true;
+        this.packError = null;
+        cx.notify();
+        cx.spawn(async (cx) => {
+          const late = cx.sleep(15000).then(() => { throw new Error("GitHub took too long to answer"); });
+          await Promise.race([modpacks.reload(), late]).catch((e) => { this.packError = String(e?.message ?? e); });
+          late.catch(() => {});
+          this.packLooking = false;
+          await again(cx);
         });
       },
     });
@@ -531,8 +652,9 @@ export default class Office extends View {
       if (s && Number.isFinite(s.t1) && s.t1 > now) this.wakeAt(s.t1);
     }
     const full = fullOpen();
-    return ui.bar(t, { mode: full ? styleNow() : sidebarMode(), full, presence: Sim.presence, narrow: this.barW != null && this.barW < 390 }, {
+    return ui.bar(t, { mode: full ? styleNow() : sidebarMode(), full, presence: Sim.presence, narrow: this.barW != null && this.barW < 410, opacity: opacity.percent() }, {
       settings: () => openSettings(),
+      opacity: (at) => openOpacity(at),
       size: (size, cx) => { this.barW = size.width / (Number(settings()?.zoom) || 1); cx.notify(); },
       mode: (m, cx) => { pickMode(m); cx.notify(); },
       full: (cx) => { toggleFull(); cx.notify(); },
@@ -542,39 +664,48 @@ export default class Office extends View {
 
   // Clicking a worker or a desk opens their window. The sidebar office shows their session too; full
   // screen stays where it is, and the window's "Show work" goes there.
-  clickAgent(addr, click) {
-    const spot = this.above(addr, click);
-    if (this.role !== "full") showWork(addr);
-    openCard(addr, spot, this.role === "full" ? focused()?.tab : undefined);
+  clickAgent(key, click) {
+    const spot = this.above(key, click), of = Sim.workers.get(key)?.of, addr = of ?? key;
+    if (this.role !== "full" && !of) showWork(addr);
+    openCard(addr, spot, this.role === "full" ? focused()?.tab : undefined, Boolean(of));
   }
 
   // ---- an agent's window ----
 
   renderCard(t, now) {
-    const addr = props()?.card;
-    const a = Sim.agents.get(addr);
-    const w = Sim.workers.get(addr);
-    const s = w && current(w, now);
+    const addr = props()?.card, a = Sim.agents.get(addr);
+    // Its extra person, here or not: the window has a page for each of the two.
+    const who = a && pack.people?.about(addr), other = who && personOf(addr), hers = Boolean(who && this.person);
+    const w = hers ? other : Sim.workers.get(addr), key = hers ? other?.addr : addr;
+    const s = w && current(w, now), more = other && pack.people.info(other, now);
     if (s && Number.isFinite(s.t1) && s.t1 > now) this.wakeAt(s.t1);
     this.wakeAt(now + 1000); // who is where changes what is free
     return ui.agentWindow(t, {
-      name: `${Sim.leads.has(addr) ? "★ " : ""}${a ? agentName(a) : addr}`,
+      name: hers ? `${who.name} (${realName(a)})` : `${Sim.leads.has(addr) ? "★ " : ""}${!a ? addr : who ? `${agentName(a)} (${realName(a)})` : fullName(a)}`,
       status: a?.status ?? "gone",
       statusColor: a ? t[a.status] ?? t.dim : t.dim,
-      activity: activityOf(addr, now),
-      rivals: !this.picking ? null : opponents(addr, now).map(({ addr: o, no }) => {
+      activity: hers && !w ? "not here yet" : activityOf(key, now),
+      person: !who ? null : { ...who, on: hers, here: Boolean(other), energy: more?.energy ?? 100, trained: more?.trained ?? 0, doing: other ? activityOf(other.addr, now) : active(a.status) ? "on her way to the office" : "comes when there is work", kinds: pack.people.kinds },
+      rivals: !this.picking || !key ? null : opponents(key, now).map(({ addr: o, no }) => {
         const b = Sim.agents.get(o), doing = activityOf(o, now);
-        return { addr: o, no, name: `${Sim.leads.has(o) ? "★ " : ""}${b ? agentName(b) : o}`, color: t[b?.status] ?? t.dim, doing: doing === "at desk" && !active(b?.status) ? "asleep" : doing };
+        return { addr: o, no, name: nameOf(o), color: t[b?.status] ?? t.dim, doing: doing === "at desk" && b && !active(b.status) ? "asleep" : doing };
       }),
-      doing: s?.mode === "break" ? String(s.activity).replace("-", "") : null,
+      // The characters to choose from, with who has them now.
+      role: a && pack.roleOf(addr) ? { id: pack.roleOf(addr), name: who?.name ?? pack.castName(addr) } : null,
+      roster: !this.recasting ? null : pack.roster.map((c) => ({ ...c, by: [...Sim.agents.values()].filter((b) => b.address !== addr && pack.roleOf(b.address) === c.id).map(realName).join(", ") })),
+      doing: s?.mode === "training" ? more?.kind : s?.mode === "break" ? String(s.activity).replace("-", "") : null,
       atDesk: s?.mode === "working",
-      locked: inGame(addr, now) ? "free after the game" : null,
-      cannot: (kind) => cannot(addr, kind, now),
+      locked: key && inGame(key, now) ? "free after the game" : null,
+      cannot: (kind) => (key ? cannot(key, kind, now) : "She isn't in the office yet"),
     }, {
       work: () => { closeCards(); showWork(addr); },
-      action: (kind, cx) => { action(addr, kind, Date.now()); cx.notify(); },
+      person: (on, cx) => { this.person = on; this.picking = this.recasting = false; cx.notify(); },
+      watch: (cx) => { lookAt((other && pack.people.info(other, Date.now()).place) || places()[0][0]); cx.notify(); },
+      action: (kind, cx) => { if (key) action(key, kind, Date.now()); cx.notify(); },
       pick: (on, cx) => { this.picking = on; cx.notify(); },
-      play: (rival, cx) => { if (action(addr, "pingpong", Date.now(), rival)) this.picking = false; cx.notify(); },
+      recast: (on, cx) => { this.recasting = on; cx.notify(); },
+      cast: (id, cx) => { pack.setRole(addr, id); syncNow(); this.recasting = false; bump(); cx.notify(); },
+      play: (rival, cx) => { if (key && action(key, "pingpong", Date.now(), rival)) this.picking = false; cx.notify(); },
       close: () => this.closeCard(),
     });
   }
@@ -595,7 +726,7 @@ export default class Office extends View {
     const order = Sim.order;
     const W = this.size.width, H = this.size.height;
     if (order.length) setAgentOrder(order.filter((a) => Sim.agents.get(a)?.pane));
-    if (W < 150 && !full) {
+    if (W < RAIL && !full) {
       this.mounted = new Set(); // the scene is gone: workers start fresh when it returns
       return root.child(this.rail(cx, t, now));
     }
@@ -607,6 +738,8 @@ export default class Office extends View {
     // The other style is another drawing altogether: nobody should glide over from the old one.
     if (art !== this.artWas) this.mounted = new Set();
     this.artWas = art;
+    if (viewNow() !== "office") return this.renderGrounds(root, t, style, now);
+    this.ground = null;
     const overflow = L.sceneH > H + 1;
     this.noteLayout(L, style, now);
     // Wrapping in (or out of) the scroll area re-creates every element: draw them fresh.
@@ -622,7 +755,7 @@ export default class Office extends View {
     for (const w of Sim.workers.values()) {
       const s = current(w, now);
       if (!s || s.kind === "gone") continue;
-      live.push({ w, s, a: Sim.agents.get(w.addr) });
+      live.push({ w, s, a: Sim.agents.get(w.of ?? w.addr) });
     }
     const stats = {
       minute: clockText(now),
@@ -647,7 +780,7 @@ export default class Office extends View {
     const list = [...Sim.agents.values()];
     const waiting = list.filter((a) => a.status === "blocked").length;
     const atWork = list.filter((a) => active(a.status)).length;
-    const onBreak = live.filter(({ s }) => s.mode === "break" || s.mode === "crazy").length;
+    const onBreak = live.filter(({ w, s }) => !w.of && (s.mode === "break" || s.mode === "crazy")).length;
     const used = Sim.usage, al = alertPrefs();
     // The AIs on the board; only the one the alerts follow has alert marks.
     const ais = usage.onBoard().map(({ id, name }) => {
@@ -688,7 +821,7 @@ export default class Office extends View {
     const held = this.drag ? live.find(({ w }) => w.addr === this.drag) : null;
     const eaters = new Map();
     for (const { w, s } of live) {
-      if (s.kind === "stay" && s.place?.k === "lunch" && s.pose === "eat") eaters.set(s.place.i % L.seats, { skin: art.lookOf(t, w.addr).skin });
+      if (s.kind === "stay" && s.place?.k === "lunch" && s.pose === "eat") eaters.set(s.place.i % L.seats, { skin: lookOfWorker(art, t, w).skin });
     }
 
     // Whoever prepares food stands behind the counter; everyone else walks in front of it.
@@ -703,7 +836,7 @@ export default class Office extends View {
       const c = L.cell(i), away = ["panel", "hidden"].includes(deskStage(addr, now).stage);
       return art.chair(t, L, { id: `chair-${addr}`, cx: c.cx, r: c.r, occupied: Sim.workers.has(addr), away, small: c.small, status: Sim.agents.get(addr)?.status });
     }).filter(Boolean);
-    const people = (on) => crowd.filter((x) => lit.has(x.w.addr) === on).map((x) => this.worker(t, L, x, now, listening));
+    const people = (on) => crowd.filter((x) => lit.has(x.w.of ?? x.w.addr) === on).map((x) => this.worker(t, L, x, now, listening));
     const desks = (on) => order.map((addr, i) => (lit.has(addr) === on ? this.desk(t, L, addr, i, now, shown) : null)).filter(Boolean);
     this.plates = []; // name plates drawn apart from their desks (art.plate), filled by desk()
     this.bubbles = []; // filled by worker(), drawn over the desks
@@ -750,6 +883,31 @@ export default class Office extends View {
         .border(1).border_color(t.border).items_center().text_size(9).text_color(t.muted).child(`${order.length} desks · scroll ↓`)));
   }
 
+  // How many people are at each of the pack's places.
+  countAt(now) { return Object.fromEntries(places().map(([id]) => [id, pack.people?.there(id, now).length ?? 0])); }
+
+  // One of the pack's places instead of the office: its view draws everything, from who is there.
+  renderGrounds(root, t, style, now) {
+    if (this.drag) { this.letGo(); this.press = null; }
+    this.L = this.laid = null; // no office on screen: windows open at the click, and everyone is drawn fresh later
+    this.mounted = new Set();
+    const place = viewNow(), { width: W, height: H } = this.size, clock = new Date(now);
+    if (this.ground?.place !== place || this.ground.style !== style) this.ground = { place, style, memo: {} };
+    for (const w of Sim.workers.values()) {
+      const s = current(w, now);
+      if (s && Number.isFinite(s.t1) && s.t1 > now) this.wakeAt(s.t1);
+    }
+    const scene = pack.grounds.draw(t, {
+      place, style, W, H, now, hour: clock.getHours() + clock.getMinutes() / 60, people: pack.people.there(place, now), art: artNow(),
+      memo: this.ground.memo, wakeAt: (at) => this.wakeAt(at), open: (key, e) => this.clickAgent(key, e?.position),
+      tip: (key) => { const w = Sim.workers.get(key); return w ? `${pack.people.tip(w)} · click: what she can do` : ""; },
+    });
+    const shaking = Boolean(Sim.quake && now >= Sim.quake.t0 && now < Sim.quake.t1);
+    if (shaking) this.wakeAt(Sim.quake.t1);
+    return root.child(div().id(`ground-${place}-${style}`).absolute().left(0).top(0).w(W).h(H).overflow_hidden()
+      .when(shaking, (e) => e.loop("left", { from: -2.5, to: 2.5, period: 110 })).child(scene));
+  }
+
   // When desks rearrange, everyone glides with them for a moment, walkers included (placeWorker).
   // A new scale or style is another picture altogether: that one fades in instead.
   noteLayout(L, style, now) {
@@ -793,6 +951,8 @@ export default class Office extends View {
     const { stage, until } = deskStage(addr, now);
     if (Number.isFinite(until)) this.wakeAt(until);
     const packing = s?.pose === "pack", packed = s?.carry === "box";
+    // While its extra person is away, the plate says where, in turn with the name.
+    const where = pack.people?.where(addr, now), named = where ? [name, name, name, where, where] : name;
     const plateText = !a ? (packing ? "packing up…" : "leaving…")
       : Sim.flash?.addr === addr && Sim.flash.until > now ? "on screen ▸"
       : s?.mode === "meeting" ? `${name} · meeting`
@@ -802,7 +962,7 @@ export default class Office extends View {
       : s?.mode === "panic" ? `${name} · ${s.pose === "hide" ? "hiding!" : "panicking!"}`
       : s?.mode === "crazy" ? `${name} · freaking out`
       : s?.mode === "break" ? `${name} · ${s.doing ?? PLAYING[s.activity] ?? s.activity}`
-      : name;
+      : named;
     const width = c.w ?? L.cellW;
     const info = {
       id: `desk-${addr}`, x: c.x, r: c.r, w: width, bottom: c.bottom, small: c.small,
@@ -811,14 +971,14 @@ export default class Office extends View {
       focused: Boolean(a && a.address === shown),
       onScreen: Boolean(a && onScreen(addr)),
       item: art.DESK_ITEMS[art.hash(`desk${addr}`) % art.DESK_ITEMS.length],
-      skin: art.lookOf(t, addr).skin,
+      skin: lookFor(art, t, addr).skin,
       showName: width > 46, stage, packing, packed,
     };
     let el = art.desk(t, L, info);
     if (art.plate) this.plates.push(art.plate(t, L, info));
     if (a) {
       el = el.cursor_pointer()
-        .tooltip(`${agentName(a)} — ${a.parent ? `helper of ${agentName(Sim.agents.get(a.parent))}` : Sim.leads.has(addr) ? "team lead" : a.program?.name ?? "agent"} · ${status}${onScreen(addr) ? " · on screen now" : ""}`)
+        .tooltip(`${fullName(a)} — ${a.parent ? `helper of ${agentName(Sim.agents.get(a.parent))}` : Sim.leads.has(addr) ? "team lead" : a.program?.name ?? "agent"} · ${status}${onScreen(addr) ? " · on screen now" : ""}`)
         .on_click((e) => this.clickAgent(addr, e?.position));
     }
     return el;
@@ -884,19 +1044,21 @@ export default class Office extends View {
     const pose = s.kind === "move" || stepping ? "walk" : s.pose;
     const status = a?.status;
     const atHome = s.kind === "stay" && s.place?.k === "seat" && (s.pose === "sit" || s.pose === "idle");
-    const look = art.lookOf(t, w.addr);
+    const look = lookOfWorker(art, t, w);
     const clickable = canOpen(w.addr) && !s.out;
     const draggable = canAct(w.addr, now);
-    const bubble = this.bubble(t, L, s, status, atHome, listening.has(w.addr));
+    const says = !w.of && s.kind === "stay" && !s.out && !s.bubble && !s.text ? pack.people?.says(w.addr, now) : null; // to its extra person
+    if (says) this.wakeAt(says.until);
+    const bubble = this.bubble(t, L, says ? { ...s, text: says.text } : s, status, atHome, listening.has(w.addr));
     const move = { duration: at.dur, easing: at.ease };
-    const placed = (id) => div().id(id).absolute().left(at.left).top(at.top).w(L.halfW * 2).h(L.tallH)
+    const placed = (id, up = 0) => div().id(id).absolute().left(at.left).top(at.top - up).w(L.halfW * 2).h(L.tallH)
       .transition("left", move).transition("top", move)
       .opacity(s.out ? 0 : 1).transition("opacity", { duration: FADE_MS, easing: "ease-in-out" });
     // Its bubble moves along in a layer of its own (always there, so the two never drift).
-    this.bubbles.push(placed(`bubble-${w.addr}`).when(Boolean(bubble), (e) => e.child(bubble)));
+    this.bubbles.push(placed(`bubble-${w.addr}`, look.uma ? L.u(3) : 0).when(Boolean(bubble), (e) => e.child(bubble)));
     this.targets.push(placed(`target-${w.addr}`).when(clickable, (e) => e.cursor_grab()
       .border(1).border_color("#00000000").rounded(3).hover((s) => s.border_color(art.palette(t).gold))
-      .tooltip(`${agentName(a)} · click: ${this.role === "full" ? "what they can do" : "open the session"}${draggable ? " · drag: pick up" : ""}`)
+      .tooltip(`${w.of ? pack.people.tip(w) : fullName(a)} · click: ${this.role === "full" || w.of ? "what they can do" : "open the session"}${draggable ? " · drag: pick up" : ""}`)
       .on_mouse_down("left", (ev, cx) => {
         this.press = { addr: w.addr, x: ev.position.x, y: ev.position.y };
         cx.stop_propagation();
@@ -915,6 +1077,7 @@ export default class Office extends View {
     if (s.bubble === "promoted") return art.tag(t, L, { text: "★ TEAM LEAD!", bg: gold, fg: onGold });
     if (s.bubble === "demoted") return art.tag(t, L, { text: "good job, team", bg: pop, fg: ink });
     if (s.bubble === "instruct") return art.tag(t, L, { frames: ["do this", "do this", "then that", "then that", "got it?", "got it?"], bg: gold, fg: onGold });
+    if (s.bubble === "plan") return art.tag(t, L, { text: s.text, bg: gold, fg: onGold });
     if (s.bubble === "present") return art.tag(t, L, { frames: slow("the plan:", "you: this", "you: that", "questions?"), bg: gold, fg: onGold });
     if (s.bubble === "listen") return art.tag(t, L, { frames: s.nth % 2 ? slow("…", "ok", "hm", "got it") : slow("hm", "…", "me?", "ok!"), bg: pop, fg: ink });
     if (listening && s.kind === "stay" && !s.out) return art.tag(t, L, { frames: ["hm", "hm", "ok", "ok", "on it!", "on it!"], bg: pop, fg: ink });
@@ -961,7 +1124,7 @@ export default class Office extends View {
     return [
       div().absolute().left(Math.round(x) - u(7)).top(Math.round(shadowY)).w(u(14)).h(u(3)).bg("#000000").opacity(0.25),
       div().id(`held-${w.addr}`).absolute().left(Math.round(x - L.halfW)).top(top).cursor_grabbing()
-        .child(art.sprite(t, L, art.lookOf(t, w.addr), "lifted", { lead: Sim.leads.has(w.addr) }))
+        .child(art.sprite(t, L, lookOfWorker(art, t, w), "lifted", { lead: Sim.leads.has(w.addr) }))
         .child(art.tag(t, L, { text: "?!", bg: art.palette(t).paper, fg: art.palette(t).ink })),
     ];
   }
@@ -1023,8 +1186,8 @@ export default class Office extends View {
     return v_flex().size_full().items_center().gap(6).pt(8).children(Sim.order.filter((addr) => Sim.agents.has(addr)).map((addr) => {
       const a = Sim.agents.get(addr);
       const color = art.statusColor(t, a.status);
-      return div().id(`rail-${addr}`).relative().w(18).h(18).rounded_full().bg(art.lookOf(t, addr).skin)
-        .border(2).border_color(color).cursor_pointer().tooltip(`${agentName(a)} · ${a.status}`)
+      return div().id(`rail-${addr}`).relative().w(18).h(18).rounded_full().bg(pack.castLook(addr)?.hair ?? art.lookOf(t, addr).skin)
+        .border(2).border_color(color).cursor_pointer().tooltip(`${fullName(a)} · ${a.status}`)
         .when(a.status === "blocked", (e) => e.loop("opacity", { from: 0.4, to: 1, period: 800 }))
         .on_click((e) => this.clickAgent(addr, e?.position));
     }));
