@@ -15,6 +15,11 @@ const ART = {
   pingpong: ["...rrrrr", "..rrrrrrr", "..rrrrrrr.ww", "..rrrrrrr.ww", "..rrrrrrr", "...rrrrr", "....hhh", ".....h", ".....h", ".....h"],
   feed: ["", ".....oo", "o...ooooo", "oo.owoowoo", "ooooowoowoko", "oo.owoowooo", "o...ooooo", ".....oo", "..b......b", ".b........b"],
   pet: [".o.......o", ".oo.....oo", ".ooooooooo", ".ooooooooo", ".okoooooko", ".oooowoooo", ".oowwrwwoo", "..oowwwoo", "...ooooo"],
+  speed: ["", "......rrrr", ".g...rrrrrr", "....rrwrrr", "gg..rrwrrr", "...rrrrrrr", ".g.wwwwwwww", "....w.w..w"],
+  stamina: ["", "......oo", ".....oooo", "..o..oooo.o", ".ooo..oo..o", "ooooooooooo", "bbcbbbcbbbcb", "cbbbcbbbcbbb", "bbcbbbcbbbcb"],
+  power: ["", "...kkkkkk", "..kkggggkk", ".kkgg..ggkk", ".kkg....gkk", ".kkg....gkk", ".kkgg..ggkk", "..kkggggkk", "...kkkkkk"],
+  guts: ["....r", "...rr", "...rrr.r", "..rrrrrr", "..rroorrr", ".rroooorr", ".rrooyoorr", ".rroyyyorr", "..rryyyrr", "...rrrrr"],
+  wisdom: ["....yyy", "...yyyyy", "..yywwyyy", "..yywyyyy", "..yyyyyyy", "...yyyyy", "....yyy", "....ggg", "....ggg", ".....g"],
   waterplant: ["....ee", "....ed.ee", ".ee.ed.ed", ".ed.ed.ed", ".eeeedeed", "....ed", "..tttttt", "...tttt", "...tttt", "...tttt"],
 };
 

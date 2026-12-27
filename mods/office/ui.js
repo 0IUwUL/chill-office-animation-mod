@@ -2,15 +2,16 @@
 // agent's window: what you can have its worker do. Pure builders: state comes in, clicks go out via `on`.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Input, Popover } from "gpui-base";
+import { v_flex, h_flex, Input, Popover, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { icon } from "./icons.js";
+import { pack } from "./pack.js";
 
 const SW_H = 22; // the switch pill
 const MODES = [["simple", "Simple", 46], ["basic", "Basic", 42], ["animation", "V1", 34], ["lamp", "V2", 34]]; // saved as "animation" and "lamp"
 const SW_W = MODES.reduce((n, m) => n + m[2], 2);
 const LEFT = MODES.map((_, i) => MODES.slice(0, i).reduce((n, m) => n + m[2], 0));
 
-// st = { mode: "simple" | "basic" | "animation" | "lamp", full, presence, narrow }, on = { mode(mode, cx), full(cx), presence(p, cx), settings(), size(size, cx) }
+// st = { mode: "simple" | "basic" | "animation" | "lamp", full, presence, narrow, opacity: percent }, on = { mode(mode, cx), full(cx), presence(p, cx), opacity(position), settings(), size(size, cx) }
 // The Simple / Basic / V1 / V2 switch. id keeps the copies apart (the bar's and full screen's).
 function modeSwitch(t, st, on, id) {
   const at = Math.max(0, MODES.findIndex((m) => m[0] === st.mode));
@@ -34,10 +35,12 @@ function modeSwitch(t, st, on, id) {
     }));
 }
 
-// The strip on top of the full screen office. on = { mode(mode, cx), close() }
+// The strip on top of the full screen office. st.where: the switch between the office and a pack's places (placeSwitch), or null.
+// on = { mode(mode, cx), close() }
 export function fullBar(t, st, on) {
   return h_flex().w_full().h(32).flex_none().px(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .child(modeSwitch(t, { ...st, full: true }, on, "fsw"))
+    .children(st.where ? [st.where] : [])
     .child(div().flex_1())
     .child(h_flex().id("office-close").flex_none().h(SW_H).px(8).gap(6).rounded(4).items_center().bg(t.surface).border(1).border_color(t.border)
       .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -69,6 +72,14 @@ export function bar(t, st, on) {
     .child("Stay")
     .on_click((_e, cx) => on.presence(stay ? "working" : "session", cx));
 
+  const see = st.opacity < 100;
+  const glass = h_flex().id("btn-opacity").flex_none().w(26).h(SW_H).rounded(4).items_center().justify_center()
+    .bg(see ? t.selected : t.surface).border(1).border_color(see ? t.accent : t.border).text_color(see ? t.accent : t.muted)
+    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(`Opacity (${st.opacity}%)`)
+    .child(svg("mods/office/icons/opacity.svg").size(13))
+    .on_click((e) => on.opacity(e?.position));
+
   const gear = h_flex().id("btn-settings").flex_none().w(26).h(SW_H).rounded(4).items_center().justify_center()
     .bg(t.surface).border(1).border_color(t.border).text_color(t.muted)
     .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -87,6 +98,7 @@ export function bar(t, st, on) {
       .child(div().flex_1())
       .child(stayBtn)
       .child(full)
+      .child(glass)
       .child(gear));
 }
 
@@ -103,7 +115,11 @@ export const DOINGS = [
 // info = { name, status, statusColor, activity, doing: the kind they are busy with, atDesk, cannot(kind): why not, or null,
 // locked: shown while they can't be sent anywhere, or null,
 // rivals: null, or while picking who to play ping-pong with: [{ addr, name, color, doing, no: why not, or null }] },
-// on = { action(kind, cx), work(cx), close(cx), pick(whether, cx), play(rival, cx) }
+// role: { id, name } of their character from a pack, or null,
+// person: null, or the agent's extra person (see sim.js), who has a page of their own here: { name, short, on: that page is
+//   open, here: in the office, energy: 0..100, trained, doing, kinds: what only they can do },
+// roster: null, or while choosing another one: [{ id, name, by: who has it now }] },
+// on = { action(kind, cx), work(cx), close(cx), pick(whether, cx), play(rival, cx), recast(whether, cx), cast(id, cx), person(whether, cx), watch(cx) }
 export function agentWindow(t, info, on) {
   const detail = [info.status, info.activity, info.locked].filter(Boolean).join(" · ");
   // Every button stops the press so it doesn't drag the window.
@@ -114,6 +130,14 @@ export function agentWindow(t, info, on) {
     .items_center().justify_center().text_size(12).whitespace_nowrap().border(1)
     .bg(main ? t.selected : t.surface).border_color(main ? t.accent : t.border).text_color(no ? t.dim : t.foreground)
     .when(main, (e) => e.font_semibold()).child(label), no, tip, onClick);
+
+  const mate = info.person, hers = Boolean(mate?.on);
+  // Two pages: the agent's own, and its extra person's.
+  const pages = () => h_flex().flex_none().h(22).rounded(11).bg(t.surface).border(1).border_color(t.border)
+    .children([["Trainer", false], [mate.short, true]].map(([label, on_]) => pressable(h_flex().id(`card-page-${on_}`).h(20).px(9).rounded(10).items_center().text_size(11).whitespace_nowrap()
+      .when(on_ === hers, (e) => e.bg(t.accent).font_semibold()).text_color(on_ === hers ? t.accent_foreground ?? t.background : t.muted).child(label), null, on_ ? mate.name : "The agent's own worker", (cx) => on.person(on_, cx))));
+  const energy = (w) => div().flex_none().w(w).h(6).rounded(3).bg(t.input).overflow_hidden()
+    .child(div().h(6).rounded(3).w(Math.round((w * mate.energy) / 100)).bg(mate.energy < 25 ? t.blocked ?? t.accent : t.accent));
 
   const tile = ([kind, label, tip]) => {
     const no = info.cannot(kind), busy = info.doing === kind;
@@ -130,7 +154,22 @@ export function agentWindow(t, info, on) {
       .child(v_flex().flex_1().min_w(0)
         .child(div().w_full().truncate().text_size(12).font_semibold().text_color(t.foreground).child(info.name ?? ""))
         .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(detail)))
+      .when(Boolean(mate), (e) => e.child(pages()))
       .child(pressable(h_flex().id("card-close").flex_none().w(22).h(22).rounded(4).items_center().justify_center().text_size(11).text_color(t.muted).child("✕"), null, "Close", (cx) => on.close(cx))));
+
+  // Another character.
+  if (info.roster && info.role) {
+    return page
+      .child(h_flex().w_full().h(22).flex_none().gap(8).items_center()
+        .child(pressable(h_flex().id("cast-back").flex_none().h(22).px(8).rounded(4).items_center().text_size(11).bg(t.surface).border(1).border_color(t.border).text_color(t.foreground).child("‹ Back"), null, "Keep this one", (cx) => on.recast(false, cx)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(`Now ${info.role.name}. Pick another:`)))
+      .children([0, 1, 2].map((r) => h_flex().w_full().flex_none().gap(3).children(info.roster.slice(r * 8, r * 8 + 8).map((c) => {
+        const mine = c.id === info.role.id;
+        return pressable(h_flex().id(`cast-${c.id}`).flex_1().min_w(0).h(43).rounded(5).items_center().justify_center().overflow_hidden()
+          .bg(mine ? t.selected : t.surface).border(1).border_color(mine ? t.accent : t.border)
+          .child(div().opacity(c.by ? 0.45 : 1).child(pack.portrait(c.id))), mine ? `${c.name} (now)` : null, c.by ? `${c.name} · swap with ${c.by}` : c.name, (cx) => on.cast(c.id, cx));
+      }))));
+  }
 
   // Who to play ping-pong with.
   if (info.rivals) {
@@ -154,17 +193,51 @@ export function agentWindow(t, info, on) {
         })));
   }
 
+  // The agent's own page has the extra person in a line of its own; that person's page has more to do instead.
+  const line = () => pressable(h_flex().id("card-mate").w_full().h(58).flex_none().gap(10).px(8).rounded(5).items_center().bg(t.surface).border(1).border_color(t.border)
+    .child(pack.portrait(mate.id))
+    .child(v_flex().flex_1().min_w(0).gap(1)
+      .child(div().w_full().truncate().text_size(12).font_semibold().text_color(t.foreground).child(mate.name))
+      .child(div().w_full().truncate().text_size(11).text_color(t.muted).child(mate.doing)))
+    .when(mate.here, (e) => e.child(v_flex().flex_none().items_end().gap(4)
+      .child(div().text_size(10).text_color(t.muted).child(`Energy ${Math.round(mate.energy)}%`)).child(energy(74)))), null, "What she can do", (cx) => on.person(true, cx));
+  const first = hers ? wide("card-watch", "Watch training", true, null, "Show the track or the beach in the office view", (cx) => on.watch(cx))
+    : wide("card-work", "Show work", true, null, "Open their terminal", (cx) => on.work(cx));
+  const groups = hers ? [[`Training · energy ${Math.round(mate.energy)}% · ${mate.trained} done`, mate.kinds], ...DOINGS] : DOINGS;
+
   return page
     .child(h_flex().w_full().flex_none().gap(6)
-      .child(wide("card-work", "Show work", true, null, "Open their terminal", (cx) => on.work(cx)))
-      .child(wide("card-desk", "Back to desk", false, info.atDesk ? "Already at the desk" : info.cannot("desk"), "Send them back to the desk", (cx) => on.action("desk", cx))))
-    .children(DOINGS.map(([title, kinds]) => v_flex().w_full().flex_none().gap(4)
+      .child(first)
+      .child(hers ? wide("card-desk", "Back to trainer", false, info.atDesk ? "She is there already" : info.cannot("desk"), "Call her back to the desk", (cx) => on.action("desk", cx))
+        : wide("card-desk", "Back to desk", false, info.atDesk ? "Already at the desk" : info.cannot("desk"), "Send them back to the desk", (cx) => on.action("desk", cx)))
+      .when(Boolean(info.role), (e) => e.child(wide("card-cast", "Character", false, null, `${info.role?.name}: pick another one`, (cx) => on.recast(true, cx)))))
+    .when(Boolean(mate) && !hers, (e) => e.child(line()))
+    .children(groups.map(([title, kinds]) => v_flex().w_full().flex_none().gap(4)
       .child(div().text_size(10).text_color(t.muted).child(title))
       .child(h_flex().w_full().gap(5).children(kinds.map(tile)))));
 }
-// ---- the settings dialog: two tabs, Office and AI usage ----
 
-const TABS = [["office", "Office"], ["usage", "AI usage"]];
+// The switch between the office and a pack's places. It sits in a bar, never on the scene: there it would cover who walks by.
+// st = { places: [[id, label]], at: the id shown, count: { id: how many people are there } }, on = { place(id) }
+export function placeSwitch(t, st, on) {
+  return h_flex().id("office-places").flex_none().h(20).rounded(10).overflow_hidden().bg(t.chrome).border(1).border_color(t.border)
+    .children([["office", "Office"], ...st.places].map(([id, label]) => {
+      const here = id === st.at, n = st.count[id];
+      return h_flex().id(`place-${id}`).h(18).px(7).gap(4).rounded(9).items_center().text_size(10).whitespace_nowrap().cursor_pointer()
+        .text_color(here ? t.accent_foreground ?? t.background : t.muted).when(here, (e) => e.bg(t.accent).font_semibold())
+        .when(!here, (e) => e.hover((s) => s.text_color(t.foreground)))
+        .tooltip(id === "office" ? "Show the office" : `Show the ${label.toLowerCase()}${n ? ` · ${n} training there` : ""}`)
+        .child(label).when(Boolean(n), (e) => e.child(div().w(5).h(5).rounded_full().bg(here ? t.accent_foreground ?? t.background : t.accent)))
+        .on_click(() => on.place(id));
+    }));
+}
+
+// The strip above the sidebar office that holds that switch.
+export const placeBar = (t, where) => h_flex().w_full().h(26).flex_none().px(6).items_center().justify_center().bg(t.chrome).border_b(1).border_color(t.border).child(where);
+
+// ---- the settings dialog: three tabs, Office, Modpacks and AI usage ----
+
+const TABS = [["office", "Office"], ["modpacks", "Modpacks"], ["usage", "AI usage"]];
 const button = (t, id, label, onClick, { w = 22, main = false, off = false } = {}) => h_flex().id(id).flex_none().w(w).h(22).rounded(4).items_center().justify_center()
   .bg(main ? t.accent : t.surface).border(1).border_color(main ? t.accent : t.border).text_size(11).text_color(main ? t.accent_foreground ?? t.background : t.foreground)
   .when(off, (e) => e.opacity(0.5))
@@ -180,8 +253,23 @@ const tabs = (t, tab, on) => h_flex().w_full().flex_none().gap(16).border_b(1).b
   .border_b(2).border_color(key === tab ? t.accent : "#00000000").text_size(12).text_color(key === tab ? t.foreground : t.muted)
   .cursor_pointer().hover((s) => s.text_color(t.foreground)).child(label).on_click((_e, cx) => on.tab(key, cx))));
 
-// The Office tab. st = { mode, full, presence, fast, floor, update: see updates.js, or null; checking },
-// on = { tab(tab, cx), mode(mode, cx), presence(p, cx), full(cx), test(kind), fast(cx), floor(cx), check(cx), close() }
+// The opacity slider with its number. o = { slider: its SliderState, percent, no: why it can't be changed here, or null }
+const opacitySlider = (t, o) => h_flex().flex_none().gap(8).items_center()
+  .child(div().w(130).child(Slider.new(o.slider).child(SliderTrack.new(o.slider).flex().items_center().h(22).w_full().cursor_pointer().child(
+    SliderIndicator.new(o.slider).relative().w_full().h(4).rounded(2).bg(t.input).range_style((fill) => fill.rounded(2).bg(t.accent))
+      .child(SliderThumb.new(o.slider).size(12).rounded(6).bg(t.foreground).ml(-6).mt(-4))))))
+  .child(div().flex_none().w(34).text_size(12).text_right().text_color(t.foreground).child(`${o.percent}%`));
+
+// What the opacity button in the bar opens.
+export function opacityPopup(t, o) {
+  return v_flex().size_full().px(14).py(10).gap(4).justify_center()
+    .child(div().text_size(12).text_color(t.foreground).child("Opacity"))
+    .child(o.no || !o.slider ? div().text_size(11).text_color(t.muted).child(o.no ?? "") : opacitySlider(t, o));
+}
+
+// The Office tab. st = { mode, full, presence, cast, casts: [[id, label, what it says]], fast, floor, update: see updates.js, or null; checking },
+// opacity: see opacitySlider,
+// on = { tab(tab, cx), mode(mode, cx), presence(p, cx), cast(id, cx), full(cx), test(kind), fast(cx), floor(cx), check(cx), close() }
 export function officeSettings(t, st, on) {
   const row = (title, what, control) => h_flex().w_full().gap(12).items_center()
     .child(v_flex().flex_1().min_w(0)
@@ -197,8 +285,12 @@ export function officeSettings(t, st, on) {
     : u?.state === "same" ? `${have} is up to date`
     : u?.state === "none" ? `${have} · no GitHub repository set yet`
     : u?.state === "error" ? u.error : have;
+  const o = st.opacity;
   return dialogPage().child(dialogHead(t, "Office settings", on)).child(tabs(t, "office", on))
     .child(row("Mode", st.full ? "The style of the full screen office" : "List, flat or pixel art", modes))
+    .when(st.casts.length > 1, (e) => e.child(row("Characters", st.casts.find(([id]) => id === st.cast)?.[2] ?? "", h_flex().flex_none().gap(4).children(st.casts.map(([id, label]) =>
+      button(t, `set-cast-${id}`, label, (cx) => on.cast(id, cx), { w: label.length * 6 + 18, main: id === st.cast }))))))
+    .child(row("Opacity", o.no ?? "See-through window, solid text", o.no || !o.slider ? div() : opacitySlider(t, o)))
     .child(row("Stay at the desk", stay ? "Workers stay while their session is open" : "Workers only come in while working", toggle(t, "set-stay", stay, (cx) => on.presence(stay ? "working" : "session", cx))))
     .child(row("Full screen", "The office in its own tab", button(t, "set-full", st.full ? "Close" : "Open", (cx) => on.full(cx), { w: 60 })))
     .child(div().w_full().h(1).flex_none().bg(t.border))
@@ -208,6 +300,57 @@ export function officeSettings(t, st, on) {
       .child(button(t, "set-quake", "Earthquake", () => on.test("quake"), { w: 78 })).child(button(t, "set-doom", "End of the world", () => on.test("doom"), { w: 104 }))))
     .child(row("Freak out sooner", "For testing: 10 times faster, until Herdr restarts", toggle(t, "set-fast", st.fast, on.fast)))
     .child(row("Show walkable floor", "For testing: where workers can walk, until Herdr restarts", toggle(t, "set-floor", st.floor, on.floor)));
+}
+
+// The Modpacks tab. st = { ask: the one whose removal is asked about, or null; reload: { busy, at: when, as text, or null, error };
+// list: [{ id, name, what, size, version: null = not installed, latest, update, needs, fresh (see look() in modpacks.js), on, works: it has
+// loaded, used: its characters are chosen, doing: "install" | "update" | "remove" | null, busy: any of them is worked on, problem }] },
+// on = { reload(cx), start(p, doing, cx), ask(p | null, cx), on(p, on, cx), tab(tab, cx), close() }
+const DOING_PACK = { install: "Downloading and installing…", update: "Downloading the update…", remove: "Removing…" };
+export function modpackSettings(t, st, on) {
+  const small = (text, color = t.muted) => div().w_full().text_size(11).text_color(color).child(text);
+  if (st.ask) {
+    const p = st.ask;
+    return dialogPage().child(dialogHead(t, `Remove ${p.name}?`, on))
+      .child(v_flex().w_full().flex_1().min_h(0).gap(8)
+        .child(small("The office goes back to its office people. To only pause the modpack, switch it off instead."))
+        .child(small("Its folder moves to backups in Herdr's folder. Installing it again downloads it from GitHub.")))
+      .child(h_flex().w_full().flex_none().gap(8).justify_end()
+        .child(button(t, "mp-cancel", "Cancel", (cx) => on.ask(null, cx), { w: 70 }))
+        .child(button(t, "mp-go", "Remove", (cx) => on.start(p, "remove", cx), { w: 86, main: true })));
+  }
+  const card = (p) => {
+    const has = p.version != null, version = p.version === "0" ? "" : ` · version ${p.version}`;
+    const state = p.doing ? DOING_PACK[p.doing] : !has ? "Not installed" : !p.on ? `Off${version}` : p.works ? `On${version}` : `Installed, but it didn't start${version}`;
+    return v_flex().w_full().flex_none().p(12).gap(10).rounded(6).border(1).border_color(t.border).bg(t.chrome)
+      .child(h_flex().w_full().gap(12).items_center()
+        .child(v_flex().flex_1().min_w(0)
+          .child(h_flex().gap(6).items_center().child(div().text_size(12).font_semibold().text_color(t.foreground).child(p.name))
+            .when(p.fresh, (e) => e.child(div().px(5).rounded(4).bg(t.accent).text_size(9).font_semibold().text_color(t.accent_foreground ?? t.background).child("NEW"))))
+          .child(small(state, has && p.on && p.works && !p.doing ? t.accent : t.muted)))
+        .child(has ? div().id(`mp-switch-${p.id}`).flex_none().when(p.busy, (e) => e.opacity(0.5)).tooltip(p.on ? "Switch it off, but keep it installed" : "Switch it on. One modpack is on at a time")
+            .child(toggle(t, `mp-on-${p.id}`, p.on, (cx) => { if (!p.busy) on.on(p, !p.on, cx); }))
+          : button(t, `mp-install-${p.id}`, "Install", (cx) => on.start(p, "install", cx), { w: 70, main: true, off: p.busy || Boolean(p.needs) })))
+      .child(small(p.what))
+      .when(!has && !p.needs && Boolean(p.size), (e) => e.child(small(`Downloads about ${p.size} from the office's GitHub page.`)))
+      .when(Boolean(p.needs), (e) => e.child(small(`${has ? `Version ${p.latest}` : "It"} needs office ${p.needs} or newer. Update the office first.`, t.foreground)))
+      .when(has && p.on && p.works && !p.used && !p.doing, (e) => e.child(small("Nobody uses it yet: pick who works there under Office > Characters.", t.foreground)))
+      .when(Boolean(p.problem) && !p.doing, (e) => e.child(small(p.problem, t.blocked)))
+      .when(has, (e) => e.child(h_flex().w_full().gap(6).items_center()
+        .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).child(p.update ? `Version ${p.latest} is out` : p.latest ? "Up to date" : ""))
+        .when(p.update, (e) => e.child(button(t, `mp-update-${p.id}`, "Update", (cx) => on.start(p, "update", cx), { w: 70, main: true, off: p.busy || Boolean(p.needs) })))
+        .child(button(t, `mp-remove-${p.id}`, "Remove", (cx) => on.ask(p, cx), { w: 62, off: p.busy }))));
+  };
+  const r = st.reload, count = (n, one, many) => (n ? [`${n} ${n > 1 ? many : one}`] : []);
+  const news = [...count(st.list.filter((p) => p.fresh).length, "new modpack", "new modpacks"), ...count(st.list.filter((p) => p.update).length, "update", "updates")];
+  return dialogPage().child(dialogHead(t, "Office settings", on)).child(tabs(t, "modpacks", on))
+    .child(small("Optional extras for the office. Each is a separate package, and nothing is installed until you choose it."))
+    .child(small("Modpacks run code on your computer, with the same rights as you. Only install ones you trust.", t.foreground))
+    .child(h_flex().w_full().flex_none().gap(12).items_center()
+      .child(div().flex_1().min_w(0).text_size(11).text_color(r.error && !r.busy ? t.blocked : news.length ? t.foreground : t.muted)
+        .child(r.busy ? "Looking at GitHub…" : r.error ?? (!r.at ? "See if there are new modpacks or updates" : `${news.join(", ") || "Nothing new"} · looked ${r.at}`)))
+      .child(button(t, "mp-reload", "Reload list", (cx) => on.reload(cx), { w: 80, off: r.busy })))
+    .child(v_flex().id("mp-list").w_full().flex_1().min_h(0).overflow_y_scroll().gap(10).children(st.list.map(card)));
 }
 
 // The AI usage tab. st = { providers, shown: the one whose page is open, followed: the id the office uses,

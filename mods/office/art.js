@@ -8,6 +8,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { pack } from "./pack.js";
 
 // A pixel font that ships with Herdr (mods/win98/fonts). Crisp at multiples of 11.
 export const FONT = "Pixelated MS Sans Serif";
@@ -444,6 +445,9 @@ export function deskBody(t, L, d) {
 
 }
 
+// The words on a name plate: one text, or a few that take turns.
+export const plateWords = (d) => (e) => (Array.isArray(d.plateText) ? e.frames(d.plateText, 1500) : e.child(d.plateText ?? ""));
+
 export function desk(t, L, d) {
   const wd = d.w, top = L.deskTop(d.r), full = d.stage === "full";
   const plate = h_flex().id(`${d.id}-plate`).w_full().mt(2).justify_center().opacity(full ? 1 : 0).transition("opacity", FADE)
@@ -451,7 +455,7 @@ export function desk(t, L, d) {
       .border(1).border_color(d.focused || d.lead ? C.gold : C.board)
       .child(div().flex_none().w(5 * L.big).h(5 * L.big).bg(d.hasAgent ? (d.statusColor ?? C.grey) : C.grey)
         .when(d.status === "blocked", (e) => e.loop("opacity", { from: 0.3, to: 1, period: 800 })))
-      .when(Boolean(d.showName), (e) => e.child(type(L.text, d.lead ? C.goldText : d.hasAgent && d.active ? C.cream : "#b8a590").min_w(0).truncate().child(d.plateText ?? ""))));
+      .when(Boolean(d.showName), (e) => e.child(type(L.text, d.lead ? C.goldText : d.hasAgent && d.active ? C.cream : "#b8a590").min_w(0).truncate().when(true, plateWords(d)))));
 
   return v_flex().id(d.id).absolute().left(Math.round(d.x)).top(top).w(wd).h(d.bottom - top)
     .transition("left", REPACK).transition("top", REPACK)
@@ -471,8 +475,8 @@ function movingBox(p, o) {
 
 // A worker, 16 x 24 art pixels, drawn relative so the caller positions it.
 // pose: walk | stand | sit | idle | punch | drink | eat | lifted | hide | instruct |
-//   reach (an appliance) | wait | chop | pack | present | listen | read;
-// opts = { blocked, stepMs, crazy, panic, lead, carry: "meal" | "hot" | "plate" | "mug" | "box" | "book" }
+//   reach (an appliance) | wait | chop | pack | present | listen | read | give (hands over a plan) | wave | cheer;
+// opts = { blocked, stepMs, crazy, panic, lead, carry: "meal" | "hot" | "plate" | "mug" | "box" | "book" | "plan" }
 export function sprite(t, L, look, pose, opts = {}) {
   const p = L.p, o = L.o;
   const { skin, hair, shirt, long } = look;
@@ -482,25 +486,29 @@ export function sprite(t, L, look, pose, opts = {}) {
   const hiding = pose === "hide", teaching = pose === "instruct", chopping = pose === "chop", packing = pose === "pack";
   const back = (pose === "reach" || pose === "wait") && !panic; // facing an appliance
   const carry = opts.carry ?? null, holding = carry && !panic;
-  const presenting = pose === "present", reading = pose === "read";
+  const presenting = pose === "present", reading = pose === "read", giving = pose === "give", waving = pose === "wave", cheering = pose === "cheer";
   const scared = panic || lifted || hiding;
   const dy = hiding ? p(6) : reading ? p(3) : 0; // crouching or sitting lowers the head and torso
 
   const bob = idle ? { from: 0, to: -Math.max(1, p(0.5)), period: 2600 }
     : walking ? { from: 0, to: -p(1), period: per((step / 2) * (crazy ? 0.75 : 1)) }
     : crazy ? { from: 0, to: -p(1), period: 220 }
-    : pose === "listen" ? { from: 0, to: Math.max(1, p(0.5)), period: 1300 } : null;
+    : cheering ? { from: 0, to: -p(2), period: 360 }
+    : teaching ? { from: 0, to: -Math.max(1, p(0.5)), period: 1040 }
+    : pose === "listen" ? { from: 0, to: Math.max(1, p(0.75)), period: 700 } : null;
 
   // An arm is a sleeve with a hand at its end: hanging (hand below) or raised (hand on top).
-  const arm = (x, up, loop, y) => div().absolute().left(p(x)).top(p(y ?? (up ? 3 : 12))).w(p(3)).h(p(up ? 9 : 6.5)).bg(shirt).border(o).border_color(C.line)
+  const arm = (x, up, loop, y) => div().absolute().left(p(!look.uma ? x : x < 7 ? x + 0.5 : x - 0.5)).top(p(y ?? (up ? 3 : 12))).w(p(3)).h(p(up ? 9 : 6.5)).bg(x > 7 && look.sleeve2 ? look.sleeve2 : shirt).border(o).border_color(C.line)
     .when(Boolean(loop), (e) => e.loop("top", { ...loop, from: p(loop.from), to: p(loop.to) }))
-    .child(div().absolute().left(0).right(0).h(p(2)).bg(skin).top(up ? 0 : p(6.5) - 2 * o - p(2)));
+    .child(div().absolute().left(0).right(0).h(p(2)).bg(look.hand ?? skin).top(up ? 0 : p(6.5) - 2 * o - p(2)));
   const both = lifted || panic || hiding || crazy;
   const leftArm = hiding ? arm(0.5, true, null, 5) : both ? arm(0, true, { from: 1, to: 4, period: panic ? 150 : 240 })
+    : cheering ? arm(0.5, true, { from: 3, to: 1, period: 360 }) : giving ? arm(0, true, { from: 8, to: 7, period: 760 })
     : presenting ? arm(0.5, true, { from: 3, to: 6, period: 640 }) : reading ? arm(0.5, false, null, 14)
     : holding || teaching ? arm(0.5, false, null, 11) : packing ? arm(0.5, false, { from: 10, to: 12, period: 520 })
     : arm(1, false, walking ? { from: 11, to: 12.5, period: step } : null);
   const rightArm = hiding ? arm(12.5, true, null, 5) : both ? arm(13, true, { from: 4, to: 1, period: panic ? 170 : 280 })
+    : cheering ? arm(12.5, true, { from: 3, to: 1, period: 360 }) : waving ? arm(12.5, true, { from: 1, to: 4, period: 420 })
     : reading ? arm(12.5, false, { from: 14, to: 13, period: 2400 }) : holding ? arm(12.5, false, null, 11)
     : pose === "punch" ? arm(12.5, true) : teaching ? arm(12.5, true, { from: 5, to: 7, period: 520 })
     : back ? arm(12.5, true, pose === "reach" ? { from: 8, to: 9, period: 900 } : null, 9)
@@ -509,12 +517,16 @@ export function sprite(t, L, look, pose, opts = {}) {
     : chopping ? arm(12, false, { from: 10, to: 12, period: 200 }) : packing ? arm(12.5, false, { from: 12, to: 10, period: 520 })
     : arm(12, false, walking ? { from: 12.5, to: 11, period: step } : null);
 
+  // Uma Musume (look.uma, see packs/uma/): head, body, hair and tail are pictures; arms and legs are drawn here.
+  const uma = look.uma, k = (v) => p(v / 2), pic = (name, at = {}) => pack.part(uma, name, k, { flat: L.q < 2, y: dy, ...at });
+  const umaTail = () => div().absolute().left(0).top(0).loop("left", { from: 0, to: -Math.max(1, p(0.75)), period: walking ? step * 2 : crazy || scared ? 260 : 1900 }).child(pic("tail"));
   // Legs swing in opposite phase: the second one starts short.
   const leg = (x, flip) => {
     const a = flip ? 4 : 6, b = flip ? 6 : 4, swing = walking ? step : lifted ? 520 : 0;
-    return div().absolute().left(p(x)).top(p(18)).w(p(3.5)).h(p(6)).bg(C.pants).border(o).border_color(C.line)
+    return div().absolute().left(p(x)).top(p(18)).w(p(3.5)).h(p(6)).bg(look.legs ?? C.pants).border(o).border_color(C.line)
       .when(swing > 0, (e) => e.loop("height", { from: p(a), to: p(b), period: swing }))
-      .child(div().absolute().left(0).right(0).bottom(0).h(p(1)).bg(C.shoe));
+      .child(div().absolute().left(0).right(0).bottom(0).h(p(uma ? 1.5 : 1)).bg(look.shoe ?? C.shoe))
+      .when(Boolean(look.thigh), (e) => e.child(div().absolute().left(0).right(0).top(0).h(p(3)).bg(look.thigh)));
   };
 
   // Eyes: open, shut (idle), or wide with pupils (scared).
@@ -537,24 +549,29 @@ export function sprite(t, L, look, pose, opts = {}) {
   return div().relative().w(p(16)).h(H)
     .when(hiding, (e) => e.loop("left", { from: -1, to: 1, period: 140 }))
     .when(!hiding && Boolean(bob), (e) => e.loop("top", bob))
-    .when(!reading, (e) => e.child(leg(4.5, false)).child(leg(8, true)))
-    .when(reading, (e) => e.children([3.5, 9].map((x) => box(o, p(x), p(20), p(3.5), p(4), C.pants).child(rect(0, p(3) - o, p(3.5), p(1), C.shoe)))))
+    .when(Boolean(uma) && !hiding, (e) => e.when(!reading, (e) => e.child(umaTail())).child(pic("behind", { tall: reading ? 44 : null })))
+    .when(!reading, (e) => e.child(leg(uma ? 5 : 4.5, false)).child(leg(8, true)))
+    .when(reading, (e) => e.children([3.5, 9].map((x) => box(o, p(x), p(20), p(3.5), p(4), look.legs ?? C.pants).child(rect(0, p(3) - o, p(3.5), p(1), look.shoe ?? C.shoe)))))
     .when(!scared || lifted, (e) => e.child(leftArm).child(rightArm))
-    .child(box(o, p(4), p(11) + dy, p(8), p(8), shirt).child(div().absolute().left(0).right(0).bottom(0).h(p(1.5)).bg("#000000").opacity(0.15)))
-    .when(!back && !scared, (e) => e.child(rect(p(7), p(11), p(2), p(1), C.white)))
-    .child(head)
+    .when(!uma, (e) => e.child(box(o, p(4), p(11) + dy, p(8), p(8), shirt).child(div().absolute().left(0).right(0).bottom(0).h(p(1.5)).bg("#000000").opacity(0.15))))
+    .when(!uma && !back && !scared, (e) => e.child(rect(p(7), p(11), p(2), p(1), C.white)))
+    .child(!uma ? head : div().absolute().left(0).top(0).child(pic(back ? "bodyback" : "body", { tall: hiding ? 36 : null })).child(pic(back ? "headback" : scared || crazy ? "scared" : idle ? "blink" : "head")))
     .when(scared && !lifted, (e) => e.child(leftArm).child(rightArm)) // hands on the head
     // A lead's gold tie, and the clipboard they explain from.
-    .when(Boolean(opts.lead) && !hiding && !back, (e) => e.child(box(o, p(6.75), p(11), p(2.5), p(6), C.gold)))
+    .when(Boolean(opts.lead) && !hiding && !back, (e) => e.child(uma ? box(o, p(8.75), p(12.5) + dy, p(2.5), p(2.5), C.gold) : box(o, p(6.75), p(11), p(2.5), p(6), C.gold)))
     .when(teaching, (e) => e.child(box(o, -p(3), p(10), p(6), p(8), C.card)
       .child(rect(p(0.75), p(1.5), p(3.5), p(5), C.white)).child(rect(p(1.5), 0, p(2), p(1), C.grey))
       .children([2.5, 3.8, 5].map((y) => rect(p(1.2), p(y), p(2.4), Math.max(1, p(0.5)), C.grey)))))
+    .when(giving, (e) => e.child(div().absolute().top(p(5)).loop("left", { from: -p(3), to: -p(4.5), period: 760 }).child(planSheet(p, o))))
+    .when(carry === "plan" && !panic, (e) => e.child(div().absolute().left(p(cheering ? 11.5 : 10)).top(p(cheering ? 0 : 12)).when(cheering, (e) => e.loop("top", { from: 0, to: -p(2), period: 360 })).child(planSheet(p, o))))
     .when(drinking && !panic, (e) => e.child(div().absolute().left(p(11)).w(p(3)).h(p(3.5)).bg("#a9d6f5").border(o).border_color(C.line).loop("top", { from: p(8), to: p(6), period: 1400 })))
     // Food on the go, and whatever else they carry.
     .when(chopping, (e) => e.child(rect(p(11.5), p(9), p(1), p(4), C.white)))
     .when(reading, (e) => e.child(box(o, p(2.5), p(15), p(11), p(6), C.white).child(rect(p(5) - o, 0, o, p(6), C.grey))
       .children([1, 2.3, 3.6].map((y) => rect(p(1), p(y), p(3), Math.max(1, p(0.4)), C.grey)))
-      .children([1, 2.3, 3.6].map((y) => rect(p(6.2), p(y), p(3), Math.max(1, p(0.4)), C.grey)))))
+      .children([1, 2.3, 3.6].map((y) => rect(p(6.2), p(y), p(3), Math.max(1, p(0.4)), C.grey)))
+      // A page on its way over.
+      .child(div().absolute().left(p(5) - o).top(0).h(p(6) - 2 * o).bg("#e4dccb").loop("width", { from: p(5), to: 0, period: 3400, easing: "ease-in-out" }))))
     .when(carry === "book", (e) => e.child(box(o, p(5), p(13), p(6), p(6), "#4f8fc0").child(rect(p(1), p(1), p(1), p(4), C.lamp))))
     .when(carry === "meal", (e) => e.child(box(o, p(4), p(14), p(8), p(4), C.blue).child(rect(0, 0, p(8), p(1), C.white))))
     .when(carry === "plate" || carry === "hot", (e) => e
@@ -568,6 +585,9 @@ export function sprite(t, L, look, pose, opts = {}) {
       .loop("top", { from: p(1), to: p(7), period, easing: "ease-in" })
       .child(div().size_full().bg("#8fd3ff").loop("opacity", { from: 1, to: 0.15, period })))));
 }
+
+// The training plan: a sheet of paper, 5 x 6 art pixels.
+const planSheet = (p, o) => box(o, 0, 0, p(5), p(6), C.white).child(rect(p(0.75), p(0.75), p(3) - o, p(1), C.gold)).children([2.4, 3.6].map((y) => rect(p(0.75), p(y), p(3) - o, Math.max(1, p(0.5)), C.grey)));
 
 // A speech bubble: above the head, or (side) beside it, over the monitor, where it stays clear
 // of the name plate behind. frames cycles its text natively.

@@ -29,11 +29,13 @@ Clone this repository, open Claude Code in its folder and say "install this". `C
 3. In Herdr, press `Ctrl+Shift+L` until the Office layout shows.
 4. Pick Basic, V1 or V2 in the office bar.
 
+Want more? The [Uma Musume modpack](#modpacks-optional) is a separate package. The office never installs it by itself.
+
 Gear > Office > Updates > Check compares your version with the `main` branch on GitHub. It only looks when
 you press it, and installs nothing.
 
 To update, get the new version of this folder and run the script again. It keeps your previous version in
-`backups` in Herdr's folder, and your settings stay as they are.
+`backups` in Herdr's folder, and your settings stay as they are. A modpack you have installed is updated along with it.
 
 ## Styles
 
@@ -47,10 +49,38 @@ To update, get the new version of this folder and run the script again. It keeps
 In every style, workers on a break can feed the fish or pet the cat. With enough room there is also an arcade machine, a plant
 to water and a ping-pong table.
 
+## Modpacks (optional)
+
+The office comes with its office people, and is complete that way. Modpacks add to it. Each is a package of its own in `modpacks`, with its own
+installer, and nothing of it is in the office until you install it.
+
+| Modpack | What it adds |
+|---|---|
+| [Uma Musume](modpacks/uma-musume/README.md) | 24 characters, trainers with trainees, and a track and a beach to train at. Unofficial, non-commercial fan work |
+
+Gear > Modpacks in the office has it all: **Reload list** looks at this repository's main branch for new modpacks and updates; then there are **Install**, **Update**,
+a switch to turn one on or off (one at a time), and **Remove**. Install and Update download the modpack from the main branch and run its installer. Nothing is downloaded or
+looked up until you press a button.
+
+> **Modpacks run code on your computer.** Like the office itself, a modpack and its installer run with the same rights as you, without a sandbox, and Install and Update take
+> whatever is on this repository's main branch at that moment. Only install modpacks you trust. On Windows the scripts are started with `-ExecutionPolicy Bypass`, which counts
+> for that one run and doesn't change your computer's setting.
+
+Or run the modpack's installer yourself from this folder, after installing the office:
+
+- Windows: `powershell -ExecutionPolicy Bypass -File modpacks\uma-musume\install.ps1`
+- macOS, Linux or WSL: `sh modpacks/uma-musume/install.sh`
+
+Then pick who works there with gear > Office > Characters. The same command with `-Remove` (Windows) or `--remove` takes it out again.
+
 ## Settings
 
-The gear in the office bar has everything: mode, Stay, full screen, usage alerts and connections.
+The gear in the office bar has everything: mode, opacity, Stay, full screen, usage alerts and connections.
 They belong to each machine, so set them once on every one.
+
+**Opacity** (0 to 100%, also behind the half-filled circle in the bar) makes Herdr's window see-through, with what is behind it blurred. Text stays solid, and so do dialogs and the
+V1 and V2 office. It adds `window_blur`, `colors` and `terminal_opacity` to your layout file; 100% takes them out again. It works in your
+own layouts (Office is one), not in the ones Herdr ships, and only where the system can blur windows. Tested on Windows 11.
 
 ## Full screen
 

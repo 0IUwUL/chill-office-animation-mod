@@ -163,7 +163,7 @@ export function wall(_t, L, st) {
     // The sign says who needs you, in red, or that all is quiet.
     .child(v_flex().id("office-sign").absolute().right(6).top(6).w(L.signW).h(boardHeight(L)).rounded(3).bg(need.length || alert ? C.red : DK).items_center().justify_center().gap(4)
       .tooltip(st.statusText ?? "")
-      .children(need.length ? [line(need.length > 1 ? `${need.length} agents` : need[0], C.white).font_bold(), line(need.length > 1 ? "need you" : "needs you", C.white)]
+      .children(need.length ? [line(need.length > 1 ? `${need.length} agents` : need[0], C.white), line(need.length > 1 ? "need you" : "needs you", C.white)]
         : alert ? [line("usage alert", C.white).font_bold(), line((st.statusText ?? "").split(" · ")[0].replace("⚠ ", ""), C.white)]
         : [line(st.atWork ? `${st.atWork} at work` : "nobody at work", C.cream), line("all quiet", C.ok)]));
 }
@@ -272,7 +272,7 @@ export function plate(_t, L, d) {
     .child(h_flex().max_w(d.w - 2).min_w(0).px(p(2)).gap(p(1.5)).items_center().h(L.plateH).bg(need ? C.red : DK)
       .border(1).border_color(need ? "#ffffff" : d.lead || d.focused ? C.gold : DK)
       .child(div().flex_none().w(5 * g).h(5 * g).bg(need ? "#ffffff" : d.hasAgent && !d.away ? d.statusColor : C.grey))
-      .when(Boolean(d.showName), (e) => e.child(type(L.text, need ? "#ffffff" : d.lead ? C.goldText : d.active ? C.cream : QUIET).min_w(0).truncate().child(d.plateText ?? ""))));
+      .when(Boolean(d.showName), (e) => e.child(type(L.text, need ? "#ffffff" : d.lead ? C.goldText : d.active ? C.cream : QUIET).min_w(0).truncate().when(true, pixel.plateWords(d)))));
 }
 
 // Everything but the desk that needs you goes dark.
